@@ -75,8 +75,9 @@ CABECALHOS_SEGURANCA = {
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET"],
-    allow_headers=[],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+    expose_headers=["Retry-After"],
     allow_credentials=False,
 )
 
