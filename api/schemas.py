@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from api.enums import (
+    GrupoItemEnum,
     SeveridadeAlertaEnum,
     StatusOrcamentoEnum,
     TipoAlertaEnum,
@@ -193,3 +194,13 @@ class AlertaResposta(BaseModel):
     severidade: SeveridadeAlertaEnum
     id_item: int | None
     mensagem: str
+
+
+class CategoriaResposta(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    nome: str
+    grupo: GrupoItemEnum
+    intervalo_km: int | None
+    intervalo_meses: int | None
