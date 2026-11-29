@@ -54,12 +54,45 @@ def test_cors_nao_libera_cabecalho_authorization(client):
     )
 
 
-def test_cors_nao_libera_metodos_que_escrevem(client):
-    resposta = client.options(
-        "/veiculos",
-        headers={
-            "Origin": "https://snack.expo.dev",
-            "Access-Control-Request-Method": "POST",
-        },
+def test_cors_nao_libera_patch_nem_delete(client):
+    for metodo in ("PATCH", "DELETE", "PUT"):
+        resposta = client.options(
+            "/veiculos/1",
+            headers={
+                "Origin": "https://snack.expo.dev",
+                "Access-Control-Request-Method": metodo,
+            },
+        )
+        assert resposta.status_code == 400
+
+
+def test_cors_libera_post_json_no_login_e_no_cadastro(client):
+    for rota in ("/login", "/usuarios"):
+        resposta = client.options(
+            rota,
+            headers={
+                "Origin": "https://snack.expo.dev",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert resposta.status_code == 200
+        assert (
+            "content-type" in resposta.headers["access-control-allow-headers"].lower()
+        )
+        assert "access-control-allow-credentials" not in resposta.headers
+
+
+def test_cors_expoe_retry_after(client):
+    resposta = client.get("/categorias", headers={"Origin": "https://snack.expo.dev"})
+    assert resposta.headers["access-control-expose-headers"] == "Retry-After"
+
+
+def test_cors_vale_tambem_nas_respostas_de_erro_do_login(client):
+    resposta = client.post(
+        "/login",
+        json={"email": "ninguem@exemplo.com", "senha": "senha-errada-123"},
+        headers={"Origin": "https://snack.expo.dev"},
     )
-    assert resposta.status_code == 400
+    assert resposta.status_code == 401
+    assert resposta.headers["access-control-allow-origin"] == "*"

@@ -4,7 +4,7 @@
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**: extrai os itens do orçamento, compara preços com o histórico e sinaliza cobranças suspeitas antes de você aprovar o serviço.
 
-> **Status:** em desenvolvimento. A modelagem do banco de dados está concluída; a API tem cadastro de usuário, login com token (JWT), o CRUD de veículos, o registro de orçamentos com itens e total calculado a aprovação ou recusa do orçamento e os alertas automáticos (mão de obra alta, item duplicado, valor zerado, preço acima da referência e troca recente). Cada usuário só enxerga e altera os próprios dados, inclusive os orçamentos, cujo dono vem do veículo. 464 testes automatizados (pytest, inclusive fuzzing com Schemathesis) e verificações de segurança (segredos, dependências e imagem Docker) rodam no GitHub Actions a cada push. As manutenções e o upload do orçamento ainda serão criados.
+> **Status:** em desenvolvimento. A modelagem do banco de dados está concluída; a API tem cadastro de usuário, login com token (JWT), o CRUD de veículos, o registro de orçamentos com itens e total calculado a aprovação ou recusa do orçamento e os alertas automáticos (mão de obra alta, item duplicado, valor zerado, preço acima da referência e troca recente). Cada usuário só enxerga e altera os próprios dados, inclusive os orçamentos, cujo dono vem do veículo. 467 testes automatizados (pytest, inclusive fuzzing com Schemathesis) e verificações de segurança (segredos, dependências e imagem Docker) rodam no GitHub Actions a cada push. As manutenções e o upload do orçamento ainda serão criados.
 
 ## O problema
 
@@ -198,7 +198,7 @@ A API está publicada no plano gratuito do [Render](https://render.com) (o cont�
 
 `GET /categorias` é a única rota de dados sem token: devolve o catálogo compartilhado de categorias (`id`, `nome`, `grupo`, `intervalo_km`, `intervalo_meses`), sem dono, para um aplicativo mostrar o que cada item é e quando costuma ser trocado. Os preços de referência **não** são expostos. O `response_model` é a lista branca.
 
-O CORS libera qualquer origem **só para `GET`**, sem credenciais e sem o cabeçalho `Authorization` (`allow_headers=[]`). Um navegador consegue ler o catálogo de outro site, mas não consegue chamar as rotas com token nem as que escrevem (o pedido de verificação do navegador recebe 400). Aplicativos nativos não passam por CORS.
+O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem credenciais e **sem o cabeçalho `Authorization`**, e expõe o `Retry-After` do 429. Um aplicativo no navegador consegue ler o catálogo, cadastrar e entrar, mas nenhum site consegue chamar as rotas com token (o pedido de verificação do navegador recebe 400), nem usar `PATCH`, `PUT` ou `DELETE`. Aplicativos nativos não passam por CORS.
 
 ### Migrações do banco (Alembic)
 
@@ -673,7 +673,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_seed.py` | dados do `seed.sql`: dono do veículo 1 e orçamento 3 = `2146.00` |
 | `test_fuzz.py` | fuzzing gerado pelo Schemathesis a partir do `/openapi.json` (nenhum 500, resposta dentro do schema) e o byte nulo em todo campo de texto |
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
-| `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (só `GET`, sem credenciais, sem o cabeçalho `Authorization`) |
+| `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
 
