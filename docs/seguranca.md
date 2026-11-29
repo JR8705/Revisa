@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (455 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (464 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -427,6 +427,25 @@ O **Dependabot** abre PRs semanais com atualizações de bibliotecas e *actions*
 - Como o build atualiza os pacotes do sistema, a imagem depende do dia em que foi construída. A rede de segurança é o trivy, que varre a imagem final a cada build.
 - Os ganchos do pre-commit (ruff, gitleaks) não são atualizados pelo Dependabot.
 
+## Catálogo público e CORS
+
+**Cenário.** Um aplicativo de terceiros (o primeiro foi um cliente em Expo Snack, que roda também no navegador) precisa listar o catálogo de categorias sem login. O navegador só entrega a resposta de outro domínio se a API autorizar por CORS. Uma autorização larga demais (todos os métodos, o cabeçalho `Authorization`, credenciais) deixaria qualquer site chamar as rotas do usuário a partir do navegador dele.
+
+**O que foi feito.** `GET /categorias` é a única rota de dados sem token. Devolve só `id`, `nome`, `grupo`, `intervalo_km` e `intervalo_meses` (`response_model` como lista branca); os preços de referência ficam de fora. O catálogo é compartilhado e não tem dono, então não há IDOR possível.
+
+**Defesa.** `CORSMiddleware` com `allow_origins=["*"]`, `allow_methods=["GET"]`, `allow_headers=[]` e `allow_credentials=False`. O navegador lê o catálogo de qualquer origem, mas o pedido de verificação (`OPTIONS`) para `POST` ou com o cabeçalho `Authorization` recebe 400, então nenhum site consegue usar o token de ninguém nem escrever dados. Aplicativos nativos não passam por CORS: para eles a proteção continua sendo o token.
+
+**Garantia.** `tests/test_categorias.py` (7 testes). Mutações medidas em 29/11/2026:
+
+| Mutação | Resultado |
+|---|---|
+| `allow_headers=["*"]` | 1 teste cai (`Authorization` liberado) |
+| `allow_methods=["*"]` | 1 teste cai (`POST` liberado) |
+| `allow_credentials=True` | 1 teste cai |
+| origem diferente de `*` | 1 teste cai |
+| sem `order_by` | 1 teste cai |
+| sem `response_model` | **nenhum cai**: hoje o model tem as mesmas 5 colunas do schema (mutação equivalente). O teste da lista branca passa a valer no dia em que a tabela ganhar uma coluna nova |
+
 ## Limites conhecidos
 
 O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um risco aceito com motivo, não um esquecimento.
@@ -445,13 +464,14 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 401, 404, 409 e 429 fora do `/openapi.json` | o fuzzing não confere se o código de status está documentado | documentar as respostas nas rotas |
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
 | 🟡 Imagens base por tag | ver "Cadeia de suprimentos" | depois do marco |
+| 🟡 `GET /categorias` aberto a qualquer origem | qualquer site ou script lê o catálogo e pode chamar a rota em volume (sem limite por IP nessa rota); o catálogo não tem dado pessoal | limite por IP na rota se o volume crescer |
 
 ## Como reproduzir
 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 455 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 464 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -462,6 +482,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
+| Catálogo público e CORS | `test_categorias.py` |
 
 **Mutações.** Para conferir que um teste protege uma defesa: remova a defesa no código (a seção correspondente diz qual trecho), rode o arquivo de teste, confira que ele falha e desfaça a mudança.
 
