@@ -431,7 +431,7 @@ O **Dependabot** abre PRs semanais com atualizações de bibliotecas e *actions*
 
 **Cenário.** Um aplicativo de terceiros (o primeiro foi um cliente em Expo Snack, que roda também no navegador) precisa listar o catálogo de categorias sem login. O navegador só entrega a resposta de outro domínio se a API autorizar por CORS. Uma autorização larga demais (todos os métodos, o cabeçalho `Authorization`, credenciais) deixaria qualquer site chamar as rotas do usuário a partir do navegador dele.
 
-**O que foi feito.** `GET /categorias` é a única rota de dados sem token. Devolve só `id`, `nome`, `grupo`, `intervalo_km` e `intervalo_meses` (`response_model` como lista branca); os preços de referência ficam de fora. O catálogo é compartilhado e não tem dono, então não há IDOR possível.
+**O que foi feito.** `GET /categorias` é a única rota de dados sem token. Devolve só `id`, `nome`, `grupo`, `intervalo_km` e `intervalo_meses` (`response_model` como lista branca); os preços de referência ficam de fora. A ordem é alfabética com acentos (collation `und-x-icu` fixada na consulta): sem ela, a ordem dependia da configuração de cada servidor, e o PostgreSQL do CI, com outra collation, derrubou o teste de ordem. O catálogo é compartilhado e não tem dono, então não há IDOR possível.
 
 **Defesa.** `CORSMiddleware` com `allow_origins=["*"]`, `allow_methods=["GET"]`, `allow_headers=[]` e `allow_credentials=False`. O navegador lê o catálogo de qualquer origem, mas o pedido de verificação (`OPTIONS`) para `POST` ou com o cabeçalho `Authorization` recebe 400, então nenhum site consegue usar o token de ninguém nem escrever dados. Aplicativos nativos não passam por CORS: para eles a proteção continua sendo o token.
 
@@ -443,7 +443,7 @@ O **Dependabot** abre PRs semanais com atualizações de bibliotecas e *actions*
 | `allow_methods=["*"]` | 1 teste cai (`POST` liberado) |
 | `allow_credentials=True` | 1 teste cai |
 | origem diferente de `*` | 1 teste cai |
-| sem `order_by` | 1 teste cai |
+| ordem pela collation `C` em vez da `und-x-icu` (acentuados no fim da lista) | 1 teste cai |
 | sem `response_model` | **nenhum cai**: hoje o model tem as mesmas 5 colunas do schema (mutação equivalente). O teste da lista branca passa a valer no dia em que a tabela ganhar uma coluna nova |
 
 ## Limites conhecidos

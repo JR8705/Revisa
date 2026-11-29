@@ -20,9 +20,11 @@ def test_categorias_so_devolve_campos_da_lista_branca(client):
         assert set(item) == CAMPOS
 
 
-def test_categorias_ordenadas_por_nome(client):
+def test_categorias_em_ordem_alfabetica_com_acentos(client):
     nomes = [item["nome"] for item in client.get("/categorias").json()]
-    assert nomes == sorted(nomes)
+    assert nomes.index("Lâmpada") < nomes.index("Lona de freio traseira")
+    assert nomes.index("Mão de obra") < nomes.index("Material de consumo/diversos")
+    assert nomes.index("Óleo de câmbio") < nomes.index("Pastilha de freio")
 
 
 def test_categorias_aceita_so_get(client):

@@ -97,7 +97,9 @@ async def root():
 @app.get("/categorias", response_model=list[CategoriaResposta])
 def get_categorias():
     with Session(engine) as session:
-        return session.scalars(select(CategoriaItem).order_by(CategoriaItem.nome)).all()
+        return session.scalars(
+            select(CategoriaItem).order_by(CategoriaItem.nome.collate("und-x-icu"))
+        ).all()
 
 
 def usuario_atual(token: str = Depends(esquema_oauth)):
