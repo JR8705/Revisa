@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +39,7 @@ from api.regras import (
 )
 from api.schemas import (
     AlertaResposta,
+    CategoriaResposta,
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
     LoginEntrada,
@@ -70,6 +72,15 @@ CABECALHOS_SEGURANCA = {
 }
 
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET"],
+    allow_headers=[],
+    allow_credentials=False,
+)
+
+
 @app.middleware("http")
 async def adicionar_cabecalhos_seguranca(request: Request, call_next):
     resposta = await call_next(request)
@@ -81,6 +92,12 @@ async def adicionar_cabecalhos_seguranca(request: Request, call_next):
 @app.get("/")
 async def root():
     return {"message": "Hello World"}
+
+
+@app.get("/categorias", response_model=list[CategoriaResposta])
+def get_categorias():
+    with Session(engine) as session:
+        return session.scalars(select(CategoriaItem).order_by(CategoriaItem.nome)).all()
 
 
 def usuario_atual(token: str = Depends(esquema_oauth)):
