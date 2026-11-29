@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (464 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (467 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -427,21 +427,31 @@ O **Dependabot** abre PRs semanais com atualizações de bibliotecas e *actions*
 - Como o build atualiza os pacotes do sistema, a imagem depende do dia em que foi construída. A rede de segurança é o trivy, que varre a imagem final a cada build.
 - Os ganchos do pre-commit (ruff, gitleaks) não são atualizados pelo Dependabot.
 
-## Catálogo público e CORS
+## Catálogo público, login pelo navegador e CORS
 
-**Cenário.** Um aplicativo de terceiros (o primeiro foi um cliente em Expo Snack, que roda também no navegador) precisa listar o catálogo de categorias sem login. O navegador só entrega a resposta de outro domínio se a API autorizar por CORS. Uma autorização larga demais (todos os métodos, o cabeçalho `Authorization`, credenciais) deixaria qualquer site chamar as rotas do usuário a partir do navegador dele.
+**Cenário.** Um aplicativo de terceiros (o primeiro foi um cliente em Expo Snack, que roda também no navegador) precisa listar o catálogo de categorias sem login e, depois, cadastrar e entrar pelo `POST /usuarios` e `POST /login`. O navegador só entrega a resposta de outro domínio se a API autorizar por CORS. Uma autorização larga demais (todos os métodos, o cabeçalho `Authorization`, credenciais) deixaria qualquer site chamar as rotas do usuário a partir do navegador dele.
 
 **O que foi feito.** `GET /categorias` é a única rota de dados sem token. Devolve só `id`, `nome`, `grupo`, `intervalo_km` e `intervalo_meses` (`response_model` como lista branca); os preços de referência ficam de fora. A ordem é alfabética com acentos (collation `und-x-icu` fixada na consulta): sem ela, a ordem dependia da configuração de cada servidor, e o PostgreSQL do CI, com outra collation, derrubou o teste de ordem. O catálogo é compartilhado e não tem dono, então não há IDOR possível.
 
-**Defesa.** `CORSMiddleware` com `allow_origins=["*"]`, `allow_methods=["GET"]`, `allow_headers=[]` e `allow_credentials=False`. O navegador lê o catálogo de qualquer origem, mas o pedido de verificação (`OPTIONS`) para `POST` ou com o cabeçalho `Authorization` recebe 400, então nenhum site consegue usar o token de ninguém nem escrever dados. Aplicativos nativos não passam por CORS: para eles a proteção continua sendo o token.
+**Defesa.** `CORSMiddleware` com `allow_origins=["*"]`, `allow_methods=["GET", "POST"]`, `allow_headers=["Content-Type"]`, `expose_headers=["Retry-After"]` e `allow_credentials=False`.
 
-**Garantia.** `tests/test_categorias.py` (7 testes). Mutações medidas em 29/11/2026:
+- O navegador de outro site consegue ler o catálogo e mandar JSON para o cadastro e o login. Isso não abre nada novo: qualquer pessoa já fazia esses mesmos pedidos por fora do navegador (curl, script), e o limite de tentativas (429) continua valendo por IP e por e-mail.
+- **O cabeçalho `Authorization` continua bloqueado** (o pedido de verificação recebe 400), e o token não vai em cookie (`allow_credentials=False`). Por isso nenhum site consegue usar o token de ninguém pelo navegador: as rotas com dono continuam fechadas para outras origens, inclusive os `POST` de veículo, orçamento e item.
+- `PATCH`, `PUT` e `DELETE` continuam bloqueados.
+- O `Retry-After` do 429 fica legível para o aplicativo, que mostra quanto tempo falta.
+
+Aplicativos nativos não passam por CORS: para eles a proteção continua sendo o token.
+
+**Garantia.** `tests/test_categorias.py` (10 testes). Mutações medidas em 29/11/2026:
 
 | Mutação | Resultado |
 |---|---|
 | `allow_headers=["*"]` | 1 teste cai (`Authorization` liberado) |
-| `allow_methods=["*"]` | 1 teste cai (`POST` liberado) |
-| `allow_credentials=True` | 1 teste cai |
+| `allow_methods=["*"]` | 1 teste cai (`PATCH`/`DELETE` liberados) |
+| `allow_methods=["GET"]` (sem `POST`) | 1 teste cai (login e cadastro bloqueados no navegador) |
+| sem `expose_headers` | 1 teste cai |
+| `allow_headers=[]` (sem `Content-Type`) | **nenhum cai**: o Starlette sempre libera os cabeçalhos da lista segura do CORS, que inclui `Content-Type` (mutação equivalente; a linha fica explícita para documentar a intenção) |
+| `allow_credentials=True` | 3 testes caem |
 | origem diferente de `*` | 1 teste cai |
 | ordem pela collation `C` em vez da `und-x-icu` (acentuados no fim da lista) | 1 teste cai |
 | sem `response_model` | **nenhum cai**: hoje o model tem as mesmas 5 colunas do schema (mutação equivalente). O teste da lista branca passa a valer no dia em que a tabela ganhar uma coluna nova |
@@ -465,13 +475,14 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
 | 🟡 Imagens base por tag | ver "Cadeia de suprimentos" | depois do marco |
 | 🟡 `GET /categorias` aberto a qualquer origem | qualquer site ou script lê o catálogo e pode chamar a rota em volume (sem limite por IP nessa rota); o catálogo não tem dado pessoal | limite por IP na rota se o volume crescer |
+| 🟡 Contas criadas por aplicativo de terceiros | o cadastro aceita pedido de qualquer site; produção passa a ter contas reais (o primeiro cliente foi um trabalho acadêmico em Expo Snack), sem rota para apagá-las | rota de apagar conta antes de divulgar o aplicativo; até lá, limpeza pelo banco |
 
 ## Como reproduzir
 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 464 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 467 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -482,7 +493,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
-| Catálogo público e CORS | `test_categorias.py` |
+| Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
 
 **Mutações.** Para conferir que um teste protege uma defesa: remova a defesa no código (a seção correspondente diz qual trecho), rode o arquivo de teste, confira que ele falha e desfaça a mudança.
 
