@@ -222,3 +222,6 @@ __marimo__/
 # Scripts de teste antigos, substituídos por tests/
 exercicios/testa_*.py
 exercicios/seed_senhas.py
+
+# Prompt de configuracao do Claude Code (uso local)
+PROMPT_CLAUDE_MD.md
