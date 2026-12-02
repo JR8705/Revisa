@@ -50,7 +50,7 @@ Executar o que existir: `ruff check .`, `ruff format --check .`, `pytest` (com `
 
 ## 11. Segurança e dados
 - Nunca versionar `.env`, `DATABASE_URL` de produção, `JWT_SECRET`, tokens. Nunca registrar segredos em memória, logs, docs, prints ou chat. Texto de documentação não escreve o formato de um segredo (o gitleaks barra).
-- Migrations: Alembic à mão (o `autogenerate` propõe apagar tabelas fora do model); mudança de banco = migração + `schema.sql` + `modelo.dbml` + model/schema no mesmo commit; testar subindo, descendo e subindo em cópia; **nunca** `drop`, `TRUNCATE` ou apagar dados sem autorização explícita. **Nunca rodar o `seed.sql` fora do `bdrevisa_teste`.**
+- Migrations: Alembic à mão (o `autogenerate` propõe apagar tabelas fora do model); mudança de banco = migração + `schema.sql` + `modelo.dbml` + model/schema no mesmo commit; testar subindo, descendo e subindo em cópia; **nunca** `drop`, `TRUNCATE` ou apagar dados sem autorização explícita. **Nunca rodar o `seed.sql` no `bdrevisa_pd` nem em produção (ele faz `TRUNCATE`); só em banco de teste recém-criado.**
 - **Produção tem contas reais:** nenhuma limpeza sem listar os usuários antes; nada de conta criada em produção sem o ok do Wellington.
 - Não desligar validações, limite de tentativas, filtro do dono, `forbid`, constraints ou checks do CI para "passar".
 - **CORS:** nunca liberar `Authorization` nem credenciais.
