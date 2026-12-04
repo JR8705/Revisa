@@ -196,4 +196,8 @@ Table manutencoes {
   tipo tipo_manutencao [not null]
   status status_manutencao [not null, default: 'CONCLUIDA']
   criado_em timestamptz [not null, default: `now()`]
+
+  checks {
+    `km >= 0` [name: 'ck_manutencoes_km']
+  }
 }
