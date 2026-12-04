@@ -29,7 +29,7 @@ pytest-cov==7.1.0
 python-discovery==1.9.7
 requests==2.34.2
 rich==15.0.0
-ruff==0.17.6
+ruff==0.17.5
 schemathesis==4.34.4
 sortedcontainers==2.4.0
 truststore==0.10.5
