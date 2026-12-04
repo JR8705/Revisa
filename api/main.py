@@ -23,6 +23,7 @@ from api.limite import ip_do_cliente, tentativas
 from api.models import (
     CategoriaItem,
     ItemOrcamento,
+    Manutencao,
     Oficina,
     Orcamento,
     PrecoReferencia,
@@ -35,6 +36,8 @@ from api.regras import (
     calcular_subtotal,
     calcular_total,
     combustivel_valido,
+    data_manutencao_valida,
+    km_manutencao_valido,
     transicao_valida,
 )
 from api.schemas import (
@@ -43,6 +46,8 @@ from api.schemas import (
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
     LoginEntrada,
+    ManutencaoCriar,
+    ManutencaoResposta,
     OrcamentoCriar,
     OrcamentoDetalheResposta,
     OrcamentoResposta,
@@ -58,6 +63,7 @@ from api.schemas import (
 from api.seguranca import criar_token, gerar_hash, ler_token, verificar_senha
 
 HASH_FALSO = gerar_hash("qualquer-coisa")
+MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
 
 app = FastAPI()
@@ -608,3 +614,89 @@ def get_alertas(
         return gerar_alertas(
             itens, tetos, historico, intervalos, orcamento.km, orcamento.data_emissao
         )
+
+
+@app.post(
+    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/manutencao",
+    response_model=ManutencaoResposta,
+    status_code=201,
+)
+def manutencao_criar(
+    id_veiculo: IdCaminho,
+    id_orcamento: IdCaminho,
+    dados_manutencao: ManutencaoCriar,
+    id_usuario_validado: IdUsuario,
+):
+
+    with Session(engine) as session:
+        orcamento = buscar_orcamento_do_usuario(
+            session, id_veiculo, id_orcamento, id_usuario_validado, travar=True
+        )
+
+        if not orcamento:
+            raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+
+        if orcamento.status != StatusOrcamentoEnum.APROVADO:
+            raise HTTPException(
+                status_code=409, detail="Só orçamento aprovado gera manutenção."
+            )
+
+        ja_registrada = session.scalars(
+            select(Manutencao.id).where(Manutencao.id_orcamento == orcamento.id)
+        ).first()
+
+        if ja_registrada:
+            raise HTTPException(status_code=409, detail=MSG_MANUTENCAO_REPETIDA)
+
+        if not data_manutencao_valida(dados_manutencao.data, orcamento.data_emissao):
+            raise erro_422(
+                "A data da manutenção não pode ser anterior à emissão do orçamento.",
+                "data",
+            )
+
+        if not km_manutencao_valido(dados_manutencao.km, orcamento.km):
+            raise erro_422(
+                "O km da manutenção não pode ser menor que o km do orçamento.", "km"
+            )
+
+        manutencao = Manutencao(
+            id_orcamento=orcamento.id, **dados_manutencao.model_dump()
+        )
+        session.add(manutencao)
+
+        try:
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("POST /manutencao", e)
+            raise HTTPException(
+                status_code=409, detail=MSG_MANUTENCAO_REPETIDA
+            ) from None
+
+        session.refresh(manutencao)
+        return manutencao
+
+
+@app.get(
+    "/veiculos/{id_veiculo}/manutencoes",
+    response_model=list[ManutencaoResposta],
+)
+def get_manutencoes(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
+
+    with Session(engine) as session:
+        veiculo = session.scalars(
+            select(Veiculo).where(
+                Veiculo.id == id_veiculo, Veiculo.id_usuario == id_usuario_validado
+            )
+        ).first()
+
+        if not veiculo:
+            raise HTTPException(status_code=404, detail="Veículo não encontrado.")
+
+        return session.scalars(
+            select(Manutencao)
+            .join(Orcamento)
+            .where(Orcamento.id_veiculo == veiculo.id)
+            .order_by(Manutencao.data.desc(), Manutencao.id.desc())
+        ).all()
