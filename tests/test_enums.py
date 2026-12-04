@@ -7,10 +7,12 @@ from api.enums import (
     FontePrecoEnum,
     GrupoItemEnum,
     SeveridadeAlertaEnum,
+    StatusManutencaoEnum,
     StatusOrcamentoEnum,
     TipoAlertaEnum,
     TipoCombustivelEnum,
     TipoItemEnum,
+    TipoManutencaoEnum,
 )
 
 
@@ -24,6 +26,8 @@ from api.enums import (
         (TipoItemEnum, "tipo_item"),
         (TipoAlertaEnum, "tipo_alerta"),
         (SeveridadeAlertaEnum, "severidade_alerta"),
+        (TipoManutencaoEnum, "tipo_manutencao"),
+        (StatusManutencaoEnum, "status_manutencao"),
     ],
 )
 def test_enum_igual_ao_banco(enum_python, tipo_no_banco):

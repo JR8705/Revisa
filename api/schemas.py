@@ -15,10 +15,12 @@ from pydantic import (
 from api.enums import (
     GrupoItemEnum,
     SeveridadeAlertaEnum,
+    StatusManutencaoEnum,
     StatusOrcamentoEnum,
     TipoAlertaEnum,
     TipoCombustivelEnum,
     TipoItemEnum,
+    TipoManutencaoEnum,
 )
 from api.regras import ano_valido, combustivel_valido, emissao_valida, texto_sem_nulo
 
@@ -159,6 +161,35 @@ class OrcamentoStatusAtualizar(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Literal[StatusOrcamentoEnum.APROVADO, StatusOrcamentoEnum.RECUSADO]
+
+
+class ManutencaoCriar(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data: date
+    km: int = Field(ge=0, le=6000000)
+    tipo: TipoManutencaoEnum
+
+    @field_validator("data")
+    @classmethod
+    def verificar_data(cls, data: date) -> date:
+
+        if not emissao_valida(data):
+            raise ValueError(
+                "A data da manutenção não pode ser maior que a data atual."
+            )
+        return data
+
+
+class ManutencaoResposta(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    id_orcamento: int
+    data: date
+    km: int
+    tipo: TipoManutencaoEnum
+    status: StatusManutencaoEnum
 
 
 class UsuarioResposta(BaseModel):
