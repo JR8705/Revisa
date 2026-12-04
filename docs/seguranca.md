@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (467 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (555 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -87,7 +87,7 @@ select(Orcamento)
 )
 ```
 
-O `JOIN` confere o dono do veículo **ao qual o orçamento pertence de fato**, e não o veículo que veio na URL. Todas as rotas de orçamento passam por essa função: ler, adicionar item, aprovar/recusar e alertas.
+O `JOIN` confere o dono do veículo **ao qual o orçamento pertence de fato**, e não o veículo que veio na URL. Todas as rotas de orçamento passam por essa função: ler, adicionar item, aprovar/recusar, alertas e registrar a manutenção.
 
 A segunda condição também fecha uma variação: o dono que põe no caminho **outro veículo dele mesmo**. Não é vazamento, mas deixaria a URL mentir sobre o veículo do orçamento, e as regras que dependem do veículo (o histórico de trocas, abaixo) leriam o veículo errado.
 
@@ -121,6 +121,42 @@ O km negativo é a diferença para o hodômetro de **outro veículo**: dado alhe
 **Defesa.** A consulta interna filtra pelo **veículo do orçamento já validado** (`orcamento.id_veiculo`, o objeto devolvido por `buscar_orcamento_do_usuario`), nunca pelo id que veio na URL. Isso virou regra do projeto: **toda consulta interna sobre dados do usuário filtra pelo objeto validado**.
 
 **Garantia.** `test_troca_de_outro_usuario_nao_vaza` (`test_alertas_api.py`): o intruso aprova uma troca de óleo no próprio veículo, o dono abre um orçamento com óleo, e o teste exige **lista vazia** e nenhuma ocorrência de "trocado" na resposta. **Mutação conferida em 16/11/2026:** tirar o filtro do veículo derruba **17 testes** (suíte sem os testes lentos e sem o fuzzing).
+
+### Histórico de manutenções
+
+**Cenário.** A manutenção também não tem dono direto: o dono vem do orçamento, que vem do veículo. O atacante tentaria:
+
+1. **Gravar no histórico alheio:** `POST /veiculos/{veiculo_do_intruso}/orcamentos/{orcamento_da_vitima}/manutencao`, o mesmo IDOR aninhado da seção anterior, agora numa rota de escrita.
+2. **Ler o histórico alheio:** `GET /veiculos/{veiculo_da_vitima}/manutencoes`. O histórico diz quando e com que km o carro foi à oficina.
+3. **Descobrir o estado do orçamento alheio:** se a rota respondesse 409 ("não aprovado") antes de conferir o dono, o intruso saberia que o orçamento existe e se já foi aprovado.
+4. **Duplicar a manutenção** com pedidos simultâneos, ou mandar `status`, `id_orcamento` e `km_atual` no corpo.
+
+**O que foi feito.** 88 testes novos: 70 em `test_manutencoes.py`, 4 no `test_seed.py`, 10 de regras puras e enums, e 4 do fuzzing, que passa a cobrir as duas rotas. Os testes de rota conferem o banco depois da resposta: 9 combinações de ids trocados (5 com o token do intruso, 4 com o do dono) recebem 9 × 404 com o mesmo texto, inclusive no orçamento da vítima ainda `PENDENTE`; o intruso que tenta depois do dono não altera a manutenção gravada; 5 pedidos simultâneos, em 10 rodadas, dão sempre 1 × 201 e 4 × 409, com uma linha só no banco.
+
+**Defesa.**
+
+- O `POST` usa `buscar_orcamento_do_usuario` (dono no `WHERE`) **antes** de qualquer regra de estado: a ordem é 404 → 409 → 422.
+- O `GET` busca o veículo com o dono e filtra as manutenções por `veiculo.id`, o objeto já validado.
+- Uma manutenção por orçamento em duas camadas: a trava da linha (`with_for_update`) com a checagem prévia, e a chave `UNIQUE` em `manutencoes.id_orcamento`, cujo `IntegrityError` vira 409, nunca 500.
+- `forbid` no schema e `CHECK (km >= 0)` no banco (migração `5e1c7a9d2b40`).
+
+**Garantia.** Mutações medidas em 04/12/2026 (arquivos `test_manutencoes.py` e `test_seed.py`):
+
+| Mutação | Testes que caem |
+|---|---|
+| `POST` sem o dono (`session.get` no lugar de `buscar_orcamento_do_usuario`) | 3 |
+| `POST` sem conferir `APROVADO` | 2 |
+| `GET` sem o dono no `WHERE` do veículo | 4 |
+| `GET` sem o filtro do veículo (lista manutenções de todos) | 4 |
+| `GET` sem a ordem | 1 |
+| Schema sem `forbid` / sem barrar data futura / sem o limite do km | 4 / 1 / 2 |
+| Sem a regra da data / sem a regra do km | 1 / 1 |
+| Sem a checagem prévia **e** sem tratar o `IntegrityError` | 3 (a rajada e o 409 dão 500) |
+| Sem a trava **e** sem tratar o `IntegrityError` | 1 (a rajada) |
+| Banco sem o `CHECK` (migração desfeita) | 1 (`test_banco_recusa_km_negativo`) |
+| Só sem a checagem prévia, ou só sem a trava | **0** |
+
+A última linha é esperada: cada uma dessas camadas, sozinha, é redundante com a chave `UNIQUE`, que continua barrando a segunda manutenção. Elas ficam porque devolvem o 409 sem depender de erro do banco; a garantia medida é a da `UNIQUE` com o tratamento do erro.
 
 ### O que não é IDOR
 
@@ -482,14 +518,15 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 467 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 555 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
 
 | Tema deste documento | Arquivo de teste |
 |---|---|
-| IDOR aninhado e lateral | `test_orcamentos.py`, `test_aprovacao.py`, `test_alertas_api.py`, `test_veiculos.py` |
+| IDOR aninhado e lateral | `test_orcamentos.py`, `test_aprovacao.py`, `test_alertas_api.py`, `test_veiculos.py`, `test_manutencoes.py` |
+| Histórico de manutenções (posse, uma por orçamento, rajada) | `test_manutencoes.py`, `test_seed.py` |
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
