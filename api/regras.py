@@ -43,6 +43,16 @@ def transicao_valida(atual, novo) -> bool:
     )
 
 
+def data_manutencao_valida(data, data_emissao) -> bool:
+
+    return data_emissao <= data
+
+
+def km_manutencao_valido(km, km_orcamento) -> bool:
+
+    return km_orcamento <= km
+
+
 def texto_sem_nulo(texto):
 
     return "\x00" not in texto

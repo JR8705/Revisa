@@ -20,7 +20,14 @@ if engine.url.database != BANCO_DE_TESTE:
 
 from api.limite import tentativas  # noqa: E402
 from api.main import app  # noqa: E402
-from api.models import CategoriaItem, ItemOrcamento, Orcamento, Usuario, Veiculo  # noqa: E402
+from api.models import (  # noqa: E402
+    CategoriaItem,
+    ItemOrcamento,
+    Manutencao,
+    Orcamento,
+    Usuario,
+    Veiculo,
+)
 from api.seguranca import gerar_hash  # noqa: E402
 from apoio import ID_OFICINA, SENHA, VEICULO_VALIDO  # noqa: E402
 
@@ -29,7 +36,7 @@ def contar_linhas():
     with Session(engine) as s:
         return {
             t.__tablename__: s.scalar(select(func.count()).select_from(t))
-            for t in (Usuario, Veiculo, Orcamento, ItemOrcamento)
+            for t in (Usuario, Veiculo, Orcamento, ItemOrcamento, Manutencao)
         }
 
 
@@ -84,11 +91,12 @@ class Fabrica:
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
-    def orcamento(self, headers, id_veiculo, com_item=True):
+    def orcamento(self, headers, id_veiculo, com_item=True, **mudancas):
         corpo = {
             "id_oficina": ID_OFICINA,
             "data_emissao": date.today().isoformat(),
             "km": 31000,
+            **mudancas,
         }
         r = self.client.post(
             f"/veiculos/{id_veiculo}/orcamentos", json=corpo, headers=headers
@@ -122,6 +130,7 @@ class Fabrica:
             usuarios = select(Usuario.id).where(Usuario.email.in_(self.emails))
             veiculos = select(Veiculo.id).where(Veiculo.id_usuario.in_(usuarios))
             orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
+            s.execute(delete(Manutencao).where(Manutencao.id_orcamento.in_(orcamentos)))
             s.execute(
                 delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
             )

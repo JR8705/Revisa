@@ -19,9 +19,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from api.enums import (
     FontePrecoEnum,
     GrupoItemEnum,
+    StatusManutencaoEnum,
     StatusOrcamentoEnum,
     TipoCombustivelEnum,
     TipoItemEnum,
+    TipoManutencaoEnum,
 )
 
 
@@ -119,6 +121,26 @@ class ItemOrcamento(Base):
         Numeric(precision=10, scale=2), server_default="1"
     )
     valor_unitario: Mapped[Decimal] = mapped_column(Numeric(precision=10, scale=2))
+
+
+class Manutencao(Base):
+    __tablename__ = "manutencoes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_orcamento: Mapped[int] = mapped_column(ForeignKey("orcamentos.id"), unique=True)
+    data: Mapped[date] = mapped_column(Date)
+    km: Mapped[int] = mapped_column(Integer)
+    tipo: Mapped[TipoManutencaoEnum] = mapped_column(
+        Enum(TipoManutencaoEnum, name="tipo_manutencao")
+    )
+    status: Mapped[StatusManutencaoEnum] = mapped_column(
+        Enum(StatusManutencaoEnum, name="status_manutencao"),
+        default=StatusManutencaoEnum.CONCLUIDA,
+        server_default="CONCLUIDA",
+    )
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class PrecoReferencia(Base):

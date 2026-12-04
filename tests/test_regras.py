@@ -9,7 +9,9 @@ from api.regras import (
     calcular_subtotal,
     calcular_total,
     combustivel_valido,
+    data_manutencao_valida,
     emissao_valida,
+    km_manutencao_valido,
     transicao_valida,
 )
 
@@ -90,3 +92,20 @@ def test_calcular_total_sem_itens():
 )
 def test_transicao_valida(atual, novo, esperado):
     assert transicao_valida(atual, novo) is esperado
+
+
+@pytest.mark.parametrize(
+    ("dias", "esperado"),
+    [(-1, False), (0, True), (1, True), (365, True)],
+)
+def test_data_manutencao_valida(dias, esperado):
+    emissao = date(2026, 3, 10)
+    assert data_manutencao_valida(emissao + timedelta(days=dias), emissao) is esperado
+
+
+@pytest.mark.parametrize(
+    ("km", "esperado"),
+    [(29999, False), (30000, True), (30001, True), (0, False)],
+)
+def test_km_manutencao_valido(km, esperado):
+    assert km_manutencao_valido(km, 30000) is esperado

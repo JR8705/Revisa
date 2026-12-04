@@ -39,6 +39,17 @@ class TipoItemEnum(str, enum.Enum):
     MAO_OBRA = "MAO_OBRA"
 
 
+class TipoManutencaoEnum(str, enum.Enum):
+    PREVENTIVA = "PREVENTIVA"
+    CORRETIVA = "CORRETIVA"
+    PREDITIVA = "PREDITIVA"
+
+
+class StatusManutencaoEnum(str, enum.Enum):
+    EM_ANDAMENTO = "EM_ANDAMENTO"
+    CONCLUIDA = "CONCLUIDA"
+
+
 class TipoAlertaEnum(str, enum.Enum):
     TROCA_RECENTE = "TROCA_RECENTE"
     PRECO_ACIMA_MEDIA = "PRECO_ACIMA_MEDIA"
