@@ -15,7 +15,7 @@ Quem não entende de mecânica não tem como saber se um orçamento está caro, 
 - Cadastro de veículos e histórico de manutenções
 - Registro de orçamentos, com itens separados em peça e mão de obra
 - Extração automática dos itens a partir de foto ou PDF do orçamento
-- Comparação de dois ou mais orçamentos lado a lado
+- Comparação do preço de cada item com o que outros usuários pagaram no mesmo carro
 - Orçamento aprovado vira registro de manutenção
 - Alertas automáticos na análise do orçamento:
 
@@ -335,7 +335,8 @@ As rotas não escrevem SQL à mão. Cada peça tem um papel:
 | `api/config.py` | Lê o `JWT_SECRET` do `.env` e valida o tamanho; define algoritmo e expiração do token |
 | `api/seguranca.py` | Hash e verificação de senha (argon2) e criação e leitura do token (JWT) |
 | `api/enums.py` | Valores aceitos, compartilhados pelo model e pelo schema: `TipoCombustivelEnum`, `GrupoItemEnum`, `StatusOrcamentoEnum` e `TipoItemEnum` |
-| `api/regras.py` | Regras de negócio puras, usadas pelo schema e pela rota: `ano_valido`, `combustivel_valido`, `emissao_valida`, `calcular_subtotal`, `calcular_total` e `transicao_valida` |
+| `api/regras.py` | Regras de negócio puras, usadas pelo schema e pela rota: `ano_valido`, `combustivel_valido`, `emissao_valida`, `calcular_subtotal`, `calcular_total`, `transicao_valida` e `inicio_janela` |
+| `api/comparacao.py` | Regras puras da comparação com a comunidade: `referencia_comunidade` (mediana, um valor por usuário, mínimo de usuários), `diferenca_percentual` e `gerar_comparacao` |
 | `api/models.py` | Models `Usuario`, `Veiculo`, `Oficina`, `CategoriaItem`, `Orcamento` e `ItemOrcamento` (SQLAlchemy): as tabelas descritas em Python, inclusive colunas internas e pessoais |
 | `api/schemas.py` | Schemas Pydantic: entrada (`VeiculoCriar`, `VeiculoAtualizar`, `UsuarioCriar`, `LoginEntrada`, `OrcamentoCriar`, `ItemOrcamentoCriar`, `OrcamentoStatusAtualizar`) e resposta (`VeiculoResposta`, `UsuarioResposta`, `TokenResposta`, `OrcamentoResposta`, `OrcamentoDetalheResposta`, `ItemOrcamentoResposta`) |
 | `api/main.py` | Rotas, a dependência `usuario_atual` e a busca `buscar_orcamento_do_usuario` |
@@ -701,12 +702,72 @@ Segurança:
 - **O dono continua no `WHERE`:** o `POST` usa `buscar_orcamento_do_usuario` (orçamento, veículo e dono numa consulta só), e o `GET` busca o veículo com o dono e filtra as manutenções pelo **veículo já validado** (`veiculo.id`, nunca o id da URL).
 - **Uma manutenção por orçamento, com duas camadas:** o `POST` trava a linha do orçamento (`with_for_update`) e confere se já há manutenção; se mesmo assim dois pedidos chegarem juntos, a chave `UNIQUE` barra o segundo, e o `IntegrityError` vira 409, nunca 500.
 
+### Comparação com a comunidade
+
+Responde à pergunta "esse preço está caro para o meu carro?". Para cada item do orçamento, mostra quanto **outros usuários** pagaram pelo mesmo tipo de item no mesmo carro (a mediana) e a faixa de preço pesquisada no mercado.
+
+```
+GET .../comparacao → buscar_orcamento_do_usuario (dono no WHERE) → montar_itens
+                  → valores dos outros usuários (mesmo carro, mesma categoria, aprovados, 24 meses)
+                  → faixas MANUAL (precos_referencia)
+                  → referencia_comunidade + gerar_comparacao → um registro por item
+```
+
+Exemplo de `GET /veiculos/9/orcamentos/15/comparacao` (com o cabeçalho `Authorization`): o dono recebeu R$ 690 por um kit correia, e 5 outros usuários com o mesmo carro pagaram R$ 400, 420, 430, 450 e 500.
+
+```json
+[{"id": 41, "id_categoria": 13, "descricao": "Kit correia dentada", "tipo": "PECA",
+  "quantidade": "1.00", "valor_unitario": "690.00", "subtotal": "690.00",
+  "comunidade": {"mediana": "430.00", "usuarios": 5, "diferenca_percentual": "60.5"},
+  "mercado": {"valor_min": "350.00", "valor_max": "500.00"}}]
+```
+
+Regras:
+
+| Regra | Como funciona |
+|---|---|
+| Mesmo carro | marca e modelo iguais depois de minúsculas, sem acento e sem espaços repetidos (`FIAT`, `fiat ` e `Fíat` são o mesmo), e o mesmo combustível. O ano não entra |
+| Mesmo tipo de item | a mesma categoria; a comparação é pelo **valor unitário** (o preço do litro, da peça, do serviço) |
+| O que entra | só itens de orçamentos **aprovados** de **outros** usuários, emitidos nos últimos **24 meses**, com valor maior que zero |
+| Um valor por usuário | cada usuário entra com a mediana dos próprios valores; quem lançou 10 orçamentos conta uma vez |
+| Mediana, não média | um valor absurdo não puxa a referência: com 4 × R$ 420 e 1 × R$ 5.000, a média seria R$ 1.336 e a mediana fica em R$ 420 |
+| Mínimo de 5 usuários | abaixo disso, `comunidade` é `null`: com 1 usuário, a "média" seria o preço exato que aquela pessoa pagou |
+| Faixa de mercado | a faixa `MANUAL` da categoria (menor mínimo e maior máximo), mostrada sempre que existe, com ou sem comunidade |
+| Categorias genéricas | "Mão de obra" e "Material de consumo/diversos" ficam sem referência: misturam serviços diferentes (a mão de obra de uma troca de óleo e a de uma embreagem) |
+
+Respostas observadas:
+
+| Requisição | Status | Resultado |
+|---|---|---|
+| 5 outros usuários com o mesmo carro e a mesma categoria | 200 | `comunidade` com mediana, usuários e diferença |
+| 4 outros usuários, ou o 5º com orçamento pendente, recusado, de 1 dia antes da janela, de outro modelo, marca ou combustível, ou com valor zero | 200 | `comunidade` `null`; `mercado` continua |
+| Os 4 outros + o próprio dono em outro veículo do mesmo modelo | 200 | `comunidade` `null` (o dono não conta como comunidade) |
+| Item de "Mão de obra" com 5 usuários | 200 | `comunidade` e `mercado` `null` |
+| Orçamento sem itens | 200 | `[]` |
+| Sem token ou com token forjado | 401 | — |
+| Orçamento alheio, veículo alheio, ids que não combinam ou inexistentes | 404 | `Orçamento não encontrado.`, corpo idêntico |
+| Id `0`, negativo, texto ou acima do limite do `INTEGER` | 422 | erro de validação |
+| `POST`, `PUT`, `PATCH`, `DELETE` | 405 | nada muda |
+
+Decisões:
+
+- **Calculado a cada consulta**, sem tabela nova nem migração: o volume ainda é pequeno, e uma referência gravada ficaria velha a cada aprovação.
+- **Enquanto não há 5 usuários**, a faixa de mercado é a base. Não se criam orçamentos fictícios para encher a referência: eles entrariam na mediana como se fossem preços reais.
+- **A resposta reaproveita os itens do `GET` do orçamento** (`montar_itens`), na mesma ordem e com o mesmo subtotal.
+
+Segurança:
+
+- **Dono no `WHERE`:** a rota usa `buscar_orcamento_do_usuario`, como as outras rotas de orçamento.
+- **Dados de outros usuários de propósito, só agregados:** a resposta traz a mediana e a quantidade de usuários, e nunca o valor de alguém, o mínimo, o máximo, a oficina ou a descrição. O `response_model` é a lista branca.
+- **A consulta interna parte do veículo já validado** (`orcamento.id_veiculo`): o dono que fica de fora e a marca, o modelo e o combustível comparados são os do objeto validado, nunca os ids da URL.
+- **Limites aceitos** (contas falsas, inferência, consulta sem índice): ver [Limitações conhecidas](#limitações-conhecidas) e `docs/seguranca.md`.
+
 ### Testes automatizados
 
 Os testes ficam em `tests/` e usam pytest com o `TestClient` do FastAPI: a API roda dentro do processo do teste e conversa com um PostgreSQL de verdade (nada de banco falso, porque parte do que se testa são regras do próprio banco, como a trava de linha e as chaves estrangeiras).
 
 ```bash
-pytest                       # tudo (cerca de 1min30)
+pytest                       # tudo (cerca de 3min20)
 pytest -m "not lento"        # pula a corrida com threads e a medição de tempo do login
 pytest -m "not fuzz"         # pula o fuzzing (Schemathesis e byte nulo)
 pytest tests/test_aprovacao.py -v
@@ -724,6 +785,8 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_alertas_historico.py` | regras puras do preço acima do teto e da troca recente: limites, unitário × subtotal, troca mais recente, empate, intervalos só de meses e ordem final |
 | `test_manutencoes.py` | registrar e listar manutenções: regras de data e km, uma por orçamento, rajada simultânea, corpo adulterado, ids adulterados, tokens forjados, IDOR aninhado e lateral, ordem da lista e o `CHECK` do km no banco |
 | `test_alertas_api.py` | a rota de alertas: resposta, os 14 orçamentos do seed, teto só da fonte `MANUAL`, troca recente (status, data, outro veículo, outro usuário), ids adulterados, tokens forjados e IDOR |
+| `test_comparacao.py` | regras puras da comparação: janela de meses (fim de mês e 29/02), mínimo de usuários, mediana par e ímpar, um valor por usuário, valor falso que não puxa a mediana, diferença percentual e categorias genéricas |
+| `test_comparacao_api.py` | a rota de comparação: mediana com 5 usuários, mínimo, dono fora da comunidade, só aprovados, janela de 24 meses no limite, outro modelo, marca e combustível, normalização de marca e modelo, valor zero, um valor por usuário, as duas categorias genéricas, faixa só da fonte `MANUAL`, resposta sem dado dos outros, faixa do seed, ids adulterados, tokens forjados e IDOR |
 | `test_formatos.py`, `test_enums.py` | formatação de valores e meses; enums do Python iguais aos do banco |
 | `test_limite.py` | limite de tentativas: regra pura, 429 no login e no cadastro, e-mail inexistente, *password spraying*, cabeçalho de IP forjado, rajada simultânea, o semáforo do argon2 e o IP atrás de proxy |
 | `test_catalogo.py` | o `catalogo.sql` é igual às linhas do seed, sem dados de teste e sem comandos que apagam |
@@ -959,6 +1022,12 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Listagem de manutenções sem paginação | devolve o histórico inteiro do veículo; o volume por veículo é baixo | quando houver paginação nas listagens |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
 | Oficinas e categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `seed.sql`) | quando o produto pedir |
+| Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
+| "Mesmo carro" pelo texto digitado | `Gol` e `Gol G5` não se juntam; o ano não entra | catálogo de modelos (tabela FIPE) |
+| Mão de obra e material diverso sem comparação | as categorias genéricas misturam serviços diferentes | categorias de serviço (próximo item) |
+| Contas falsas mexem na referência | quem cria 5 contas define a mediana de um carro que ainda não tem usuários reais; com usuários reais, precisa de mais contas que eles. O cadastro só é limitado por IP | aceito; revisar com usuários reais |
+| Contas falsas revelam um valor | com 4 contas falsas e valores escolhidos, a mediana passa a ser o valor exato do 5º usuário (sem nome, oficina nem data) | aceito; ver `docs/seguranca.md` |
+| Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta | coluna normalizada quando o volume crescer |
 | 401, 404 e 409 fora do `/openapi.json` | as rotas só documentam 200/201 e 422; o fuzzing não confere o status code (`status_code_conformance`) | documentar `responses` nas rotas |
 
 ### Laboratório de SQL Injection
@@ -1025,14 +1094,15 @@ api/
  ├── main.py         aplicação FastAPI, rotas e a dependência usuario_atual
  ├── erros.py        resposta 422 sem ecoar o valor recebido, erro_422 (422 no formato da validação) e erro_429
  ├── database.py     conexão com o banco (lê DATABASE_URL do .env)
- ├── config.py       configuração do token (lê JWT_SECRET do .env) e os limites de tentativas
+ ├── config.py       configuração do token (lê JWT_SECRET do .env), os limites de tentativas e os parâmetros da comparação
  ├── limite.py       contador de tentativas em memória, IP do cliente e o semáforo do argon2
  ├── registros.py    log dos erros do banco e do limite, sem dados pessoais
  ├── seguranca.py    hash de senha (argon2) e token (JWT)
  ├── enums.py        enums compartilhados (combustível, grupo, status, tipo de item, fonte de preço, tipo e severidade de alerta, tipo e status de manutenção)
  ├── alertas.py      regras puras dos alertas do orçamento
+ ├── comparacao.py   regras puras da comparação com a comunidade (mediana por usuário, mínimo de usuários)
  ├── formatos.py     formatação de valores em reais e contagem de meses
- ├── regras.py       regras de negócio puras (anos, combustível × cilindrada, data de emissão, subtotal, total, transição de status e data e km da manutenção)
+ ├── regras.py       regras de negócio puras (anos, combustível × cilindrada, data de emissão, subtotal, total, transição de status, data e km da manutenção e janela de meses)
  ├── models.py       models de usuário, veículo, oficina, categoria, orçamento, item, manutenção e preço de referência (SQLAlchemy), espelho das tabelas
  └── schemas.py      schemas Pydantic de entrada e de resposta
 
@@ -1076,7 +1146,8 @@ alembic.ini          configuração do Alembic (sem senha)
 - [ ] Upload do orçamento e extração automática dos itens
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)
 - [x] Motor de alertas: troca recente e preço acima da referência
-- [ ] Comparador de orçamentos e aprovação
+- [x] Comparador: preço de cada item contra a mediana da comunidade e a faixa de mercado
+- [ ] Categorias de mão de obra por serviço (para comparar a mão de obra)
 - [x] Testes automatizados (pytest) e CI (GitHub Actions)
 - [x] Segurança do pipeline (pre-commit, gitleaks, pip-audit, fuzzing)
 - [x] Deploy (Render + Neon)

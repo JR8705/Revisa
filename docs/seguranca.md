@@ -48,6 +48,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 |---|---|
 | Dono no `WHERE` (IDOR aninhado) | testes de posse; a mutação que remove a defesa derruba 6 testes |
 | Consulta interna pelo objeto validado (IDOR lateral) | teste do vazamento; a mutação derruba 17 testes |
+| Comparação com a comunidade só agregada (mínimo de 5 usuários, mediana, um valor por usuário, dono fora) | 21 mutações medidas; 20 derrubam testes (ver "Comparação com a comunidade") |
 | `PROXIES_CONFIAVEIS=3` | medido em produção com e sem `X-Forwarded-For` forjado |
 | Consulta parametrizada | sqlmap no nível máximo: não injetável |
 | Limite de tentativas sob tráfego real | o ZAP ativo foi bloqueado com ~330 respostas 429 |
@@ -158,9 +159,53 @@ O km negativo é a diferença para o hodômetro de **outro veículo**: dado alhe
 
 A última linha é esperada: cada uma dessas camadas, sozinha, é redundante com a chave `UNIQUE`, que continua barrando a segunda manutenção. Elas ficam porque devolvem o 409 sem depender de erro do banco; a garantia medida é a da `UNIQUE` com o tratamento do erro.
 
+### Comparação com a comunidade
+
+**Cenário.** `GET /veiculos/{id}/orcamentos/{id}/comparacao` é a primeira rota que lê, **de propósito**, dados de outros usuários: o preço que eles pagaram pelo mesmo item no mesmo carro. Aqui o risco não é só o id trocado na URL. O atacante tentaria:
+
+1. **Ler o orçamento alheio** pela rota nova (o IDOR aninhado de sempre).
+2. **Tirar da resposta o dado de uma pessoa:** com 1 usuário só na comunidade, a "média" é o preço exato que ele pagou; a descrição, a oficina ou o mínimo e o máximo também contariam algo de alguém.
+3. **Se ver como comunidade:** se o próprio dono entrasse no cálculo, ele chegaria ao mínimo de usuários com os próprios orçamentos e a referência mostraria os valores de menos pessoas do que o mínimo.
+4. **Envenenar a referência:** lançar um preço absurdo, ou muitos orçamentos numa conta só, para puxar a média.
+5. **Puxar dados que não são do mesmo carro, aprovados ou recentes**, e com isso uma referência errada.
+
+**O que foi feito.** 70 testes novos: 23 de regras puras (`test_comparacao.py`) e 47 da rota (`test_comparacao_api.py`). Cada teste da rota monta a comunidade de verdade no banco (usuários, veículos e orçamentos aprovados), com um modelo de carro único por teste, para não misturar com o seed nem com outros testes.
+
+**Defesa.**
+
+- O dono no `WHERE` (`buscar_orcamento_do_usuario`); orçamento alheio, inexistente ou com ids que não combinam dá o mesmo 404.
+- A consulta interna parte do **veículo já validado**: fica de fora o dono desse veículo, e marca, modelo e combustível vêm desse objeto.
+- A resposta é uma lista branca (`response_model`): mediana, quantidade de usuários e diferença; nenhum valor individual, mínimo, máximo, oficina ou descrição de terceiros.
+- Mínimo de **5 usuários diferentes**; **mediana**, não média; **um valor por usuário** (a mediana dos valores dele).
+- Só orçamentos `APROVADO`, dos últimos 24 meses (`inicio_janela`), com valor maior que zero; categorias genéricas ("Mão de obra", "Material de consumo/diversos") sem referência.
+- A faixa de mercado vem só da fonte `MANUAL`: uma faixa futura calculada dos preços dos usuários (`HISTORICO`) não entra no campo `mercado`.
+
+**Garantia.** Mutações medidas em 05/12/2026 (arquivos `test_comparacao.py` e `test_comparacao_api.py`, 70 testes):
+
+| Mutação | Testes que caem |
+|---|---|
+| Sem o dono no `WHERE` (`session.get` no lugar de `buscar_orcamento_do_usuario`) | 3 |
+| Consulta interna sem tirar o próprio dono | 1 |
+| Sem o filtro `APROVADO` | 2 |
+| Sem a janela de 24 meses / janela com `>` no lugar de `>=` | 1 / 1 |
+| Sem o filtro de combustível / de marca / de modelo | 1 / 1 / 1 |
+| Sem normalizar / sem tirar acento / sem juntar espaços / sem minúsculas / minúsculas sem a collation ICU | 1 / 1 / 1 / 1 / 1 |
+| Sem tirar o valor zero | 1 |
+| Mínimo de 4 usuários em vez de 5 | 12 |
+| Contar linhas em vez de usuários | 3 |
+| Média em vez de mediana | 4 |
+| Categoria genérica com referência na resposta | 1 |
+| "Material de consumo/diversos" fora da lista de genéricas | 1 |
+| Faixa de mercado sem o filtro da fonte `MANUAL` | 1 |
+| Categoria genérica só na consulta | **0** |
+
+A última linha é esperada: tirar a categoria genérica da consulta só poupa trabalho ao banco; quem garante que ela fica sem referência é a regra da resposta, que derruba 1 teste.
+
+**O que a defesa não cobre.** Contas falsas. Com 4 contas e valores escolhidos (2 muito baixos e 2 muito altos), a mediana dos 5 passa a ser exatamente o valor do 5º usuário. O atacante descobre um preço pago nos últimos 24 meses, sem saber por quem, em que oficina ou quando. Com 5 contas, ele define sozinho a referência de um carro que ainda não tem usuários reais. Mesmo sem contas falsas, quem acompanha a resposta ao longo do tempo vê a mediana mudar quando `usuarios` passa de 5 para 6, o que dá uma ideia aproximada do valor de quem entrou. Os casos estão em "Limites conhecidos".
+
 ### O que não é IDOR
 
-Oficinas, categorias e faixas de preço de referência são **catálogo compartilhado**: não têm dono, e a consulta não filtra por usuário, de propósito. O risco ali é outro. Quando as faixas vierem dos preços lançados pelos usuários, alguém pode lançar valores falsos para mexer na referência (**envenenamento de dados**). Por isso, hoje só contam as faixas de fonte `MANUAL`, pesquisadas e gravadas pelo projeto.
+Oficinas, categorias e faixas de preço de referência são **catálogo compartilhado**: não têm dono, e a consulta não filtra por usuário, de propósito. O risco ali é outro. Quando as faixas vierem dos preços lançados pelos usuários, alguém pode lançar valores falsos para mexer na referência (**envenenamento de dados**). Por isso, os alertas só usam as faixas de fonte `MANUAL`, pesquisadas e gravadas pelo projeto. A comparação com a comunidade usa os preços dos usuários, mas só na própria rota e com as defesas da seção anterior.
 
 ## Entrada inválida (fuzzing e byte nulo)
 
@@ -509,6 +554,8 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
 | 🟡 401, 404, 409 e 429 fora do `/openapi.json` | o fuzzing não confere se o código de status está documentado | documentar as respostas nas rotas |
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
+| 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | aceito; revisar com usuários reais (arredondar a mediana, exigir conta mais antiga ou com manutenção registrada) |
+| 🟡 Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta; com muitos orçamentos a rota fica cara | coluna normalizada e índice quando o volume crescer |
 | 🟡 Imagens base por tag | ver "Cadeia de suprimentos" | depois do marco |
 | 🟡 `GET /categorias` aberto a qualquer origem | qualquer site ou script lê o catálogo e pode chamar a rota em volume (sem limite por IP nessa rota); o catálogo não tem dado pessoal | limite por IP na rota se o volume crescer |
 | 🟡 Contas criadas por aplicativo de terceiros | o cadastro aceita pedido de qualquer site; produção passa a ter contas reais (o primeiro cliente foi um trabalho acadêmico em Expo Snack), sem rota para apagá-las | rota de apagar conta antes de divulgar o aplicativo; até lá, limpeza pelo banco |
