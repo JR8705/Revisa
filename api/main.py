@@ -1,20 +1,25 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import func, select
+from sqlalchemy import String, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.alertas import gerar_alertas
+from api.comparacao import gerar_comparacao, referencia_comunidade
 from api.config import (
+    CATEGORIAS_SEM_COMPARACAO,
     JANELA_CADASTRO,
     JANELA_LOGIN,
     LIMITE_CADASTRO_IP,
     LIMITE_LOGIN_EMAIL,
     LIMITE_LOGIN_IP,
+    MESES_COMUNIDADE,
+    MINIMO_USUARIOS_COMUNIDADE,
 )
 from api.database import engine
 from api.enums import FontePrecoEnum, StatusOrcamentoEnum
@@ -37,12 +42,14 @@ from api.regras import (
     calcular_total,
     combustivel_valido,
     data_manutencao_valida,
+    inicio_janela,
     km_manutencao_valido,
     transicao_valida,
 )
 from api.schemas import (
     AlertaResposta,
     CategoriaResposta,
+    ComparacaoItemResposta,
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
     LoginEntrada,
@@ -65,6 +72,8 @@ from api.seguranca import criar_token, gerar_hash, ler_token, verificar_senha
 HASH_FALSO = gerar_hash("qualquer-coisa")
 MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
+COM_ACENTO = "áàâãäåéèêëíìîïóòôõöúùûüçñý"
+SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucny"
 
 app = FastAPI()
 app.add_exception_handler(RequestValidationError, validacao_sem_input)
@@ -614,6 +623,86 @@ def get_alertas(
         return gerar_alertas(
             itens, tetos, historico, intervalos, orcamento.km, orcamento.data_emissao
         )
+
+
+def chave_texto(texto):
+
+    minusculo = func.lower(texto.collate("und-x-icu"))
+    sem_acento = func.translate(minusculo, COM_ACENTO, SEM_ACENTO)
+    return func.btrim(func.regexp_replace(sem_acento, r"\s+", " ", "g"))
+
+
+@app.get(
+    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/comparacao",
+    response_model=list[ComparacaoItemResposta],
+)
+def get_comparacao(
+    id_veiculo: IdCaminho,
+    id_orcamento: IdCaminho,
+    id_usuario_validado: IdUsuario,
+):
+
+    with Session(engine) as session:
+        orcamento = buscar_orcamento_do_usuario(
+            session, id_veiculo, id_orcamento, id_usuario_validado
+        )
+
+        if not orcamento:
+            raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+
+        veiculo = session.get(Veiculo, orcamento.id_veiculo)
+        itens = montar_itens(session, orcamento)
+
+        categorias = set()
+        for item in itens:
+            if item["id_categoria"] not in CATEGORIAS_SEM_COMPARACAO:
+                categorias.add(item["id_categoria"])
+
+        comunidade = {}
+        faixas = {}
+        if categorias:
+            linhas_comunidade = session.execute(
+                select(
+                    Veiculo.id_usuario,
+                    ItemOrcamento.id_categoria,
+                    ItemOrcamento.valor_unitario,
+                )
+                .join(Orcamento, ItemOrcamento.id_orcamento == Orcamento.id)
+                .join(Veiculo, Orcamento.id_veiculo == Veiculo.id)
+                .where(
+                    ItemOrcamento.id_categoria.in_(categorias),
+                    ItemOrcamento.valor_unitario > 0,
+                    Orcamento.status == StatusOrcamentoEnum.APROVADO,
+                    Orcamento.data_emissao
+                    >= inicio_janela(date.today(), MESES_COMUNIDADE),
+                    Veiculo.id_usuario != veiculo.id_usuario,
+                    Veiculo.combustivel == veiculo.combustivel,
+                    chave_texto(Veiculo.marca)
+                    == chave_texto(literal(veiculo.marca, String)),
+                    chave_texto(Veiculo.modelo)
+                    == chave_texto(literal(veiculo.modelo, String)),
+                )
+            ).all()
+            comunidade = referencia_comunidade(
+                linhas_comunidade, MINIMO_USUARIOS_COMUNIDADE
+            )
+
+            linhas_faixa = session.execute(
+                select(
+                    PrecoReferencia.id_categoria,
+                    func.min(PrecoReferencia.valor_min),
+                    func.max(PrecoReferencia.valor_max),
+                )
+                .where(
+                    PrecoReferencia.fonte == FontePrecoEnum.MANUAL,
+                    PrecoReferencia.id_categoria.in_(categorias),
+                )
+                .group_by(PrecoReferencia.id_categoria)
+            ).all()
+            for id_categoria, valor_min, valor_max in linhas_faixa:
+                faixas[id_categoria] = (valor_min, valor_max)
+
+        return gerar_comparacao(itens, comunidade, faixas, CATEGORIAS_SEM_COMPARACAO)
 
 
 @app.post(
