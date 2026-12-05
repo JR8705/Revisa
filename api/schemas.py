@@ -227,6 +227,22 @@ class AlertaResposta(BaseModel):
     mensagem: str
 
 
+class ReferenciaComunidade(BaseModel):
+    mediana: Decimal
+    usuarios: int
+    diferenca_percentual: Decimal
+
+
+class ReferenciaMercado(BaseModel):
+    valor_min: Decimal
+    valor_max: Decimal
+
+
+class ComparacaoItemResposta(ItemOrcamentoResposta):
+    comunidade: ReferenciaComunidade | None
+    mercado: ReferenciaMercado | None
+
+
 class CategoriaResposta(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -1,3 +1,4 @@
+import calendar
 import math
 from datetime import date
 from decimal import Decimal
@@ -51,6 +52,15 @@ def data_manutencao_valida(data, data_emissao) -> bool:
 def km_manutencao_valido(km, km_orcamento) -> bool:
 
     return km_orcamento <= km
+
+
+def inicio_janela(hoje, meses):
+
+    total = hoje.year * 12 + hoje.month - 1 - meses
+    ano, mes = divmod(total, 12)
+    mes += 1
+    dia = min(hoje.day, calendar.monthrange(ano, mes)[1])
+    return date(ano, mes, dia)
 
 
 def texto_sem_nulo(texto):
