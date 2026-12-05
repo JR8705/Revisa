@@ -16,6 +16,9 @@
 - **Fato:** a manutenção nasce de um orçamento `APROVADO`, uma por orçamento (`UNIQUE` em `manutencoes.id_orcamento`). Aprovar não cria a manutenção: data e km do serviço só existem depois dele.
 - **Fato:** ordem das respostas nas rotas de escrita: 404 (posse) → 409 (estado) → 422 (coerência com dados do banco). Assim o intruso não descobre o estado de um orçamento alheio.
 - **Fato (mutação de 04/12/2026):** na criação da manutenção, a checagem prévia de repetida e a trava `with_for_update` são redundantes com a `UNIQUE`; nenhum teste cai ao tirar só uma delas. Tirar a trava **e** o tratamento do `IntegrityError` derruba a rajada.
+- **Fato:** o "comparador" é a comparação de cada item com a **comunidade** (outros usuários, mesmo carro, mesma categoria), não entre orçamentos do próprio usuário. Regras em `api/comparacao.py`; parâmetros (`MINIMO_USUARIOS_COMUNIDADE`, `MESES_COMUNIDADE`, `CATEGORIAS_SEM_COMPARACAO`) em `api/config.py`.
+- **Armadilha:** normalizar texto no SQL exige `lower()` com collation `und-x-icu`; com a collation `C`, o teste com `FÍAT` e `GÓL` cai (mutação medida em 05/12/2026). `translate` tira os acentos sem precisar da extensão `unaccent`.
+- **Armadilha:** teste que depende de dados de vários usuários usa um modelo de carro único por teste (`modelo_unico` em `test_comparacao_api.py`), senão o seed e outros testes entram na mediana.
 - **Hipótese:** o `TROCA_RECENTE` ficaria mais preciso lendo a data e o km das manutenções em vez dos orçamentos aprovados. Não medido.
 
 ## Catálogo e CORS
@@ -40,5 +43,7 @@
 ## App mobile
 
 ## Decisões
+
+- **05/12/2026:** comparação com a comunidade: marca e modelo normalizados + combustível; categoria e valor unitário; só aprovados de 24 meses; mínimo de 5 usuários; mediana com um valor por usuário; sem dados, a faixa `MANUAL`; nada de orçamento fictício. Categorias de mão de obra por serviço ficam para o item seguinte. Decisão do Wellington, seguindo as recomendações.
 
 - **04/12/2026:** manutenção só a partir de orçamento aprovado, por rota própria; manutenção sem orçamento fica para depois (o banco exige `id_orcamento`). Decisão do Wellington, seguindo a recomendação.
