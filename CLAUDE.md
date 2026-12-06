@@ -11,7 +11,7 @@ Produto: app que registra manutenções de veículos e analisa orçamentos de of
 ## 2. Classificação (definir antes de começar; adaptar processo ao nível)
 - **Nível 1, simples:** texto, README, ajuste isolado, mensagem de erro, refatoração mecânica sem mudar comportamento. Implementa, roda ruff e pytest, entrega.
 - **Nível 2, intermediário:** regra de negócio, alerta novo, rota nova, consulta SQLAlchemy, vários arquivos, dependência nova. Plano curto + testes + 1 revisão independente.
-- **Nível 3, crítico:** auth e sessão (argon2, JWT, login com tempo igual), limite de tentativas, **posse dos dados (dono dentro do `WHERE`, IDOR, IDOR aninhado ou lateral)**, transições de status e concorrência (`with_for_update`), CORS, migrations, Dockerfile/CI/dependências (cadeia de suprimentos), `PROXIES_CONFIAVEIS`, segredos, upload/extração de orçamento (S3), qualquer coisa que toque produção ou contas reais. Plano escrito + teste que reproduz o problema + revisão independente + QA + mutação medida.
+- **Nível 3, crítico:** auth e sessão (argon2, JWT, login com tempo igual), limite de tentativas, **posse dos dados (dono dentro do `WHERE`, IDOR, IDOR aninhado ou lateral)**, transições de status e concorrência (`with_for_update`), CORS, migrations, Dockerfile/CI/dependências (cadeia de suprimentos), `PROXIES_CONFIAVEIS`, segredos, upload/extração de orçamento (S3), qualquer coisa que toque produção (o merge no `main` publica sozinho). Plano escrito + teste que reproduz o problema + revisão independente + QA + mutação medida.
 - Na dúvida entre dois níveis, use o maior. Não complique demanda simples.
 
 ## 3. Leitura do card/tarefa
@@ -51,7 +51,7 @@ Executar o que existir: `ruff check .`, `ruff format --check .`, `pytest` (com `
 ## 11. Segurança e dados
 - Nunca versionar `.env`, `DATABASE_URL` de produção, `JWT_SECRET`, tokens. Nunca registrar segredos em memória, logs, docs, prints ou chat. Texto de documentação não escreve o formato de um segredo (o gitleaks barra).
 - Migrations: Alembic à mão (o `autogenerate` propõe apagar tabelas fora do model); mudança de banco = migração + `schema.sql` + `modelo.dbml` + model/schema no mesmo commit; testar subindo, descendo e subindo em cópia; **nunca** `drop`, `TRUNCATE` ou apagar dados sem autorização explícita. **Nunca rodar o `seed.sql` no `bdrevisa_pd` nem em produção (ele faz `TRUNCATE`); só em banco de teste recém-criado.**
-- **Produção tem contas reais:** nenhuma limpeza sem listar os usuários antes; nada de conta criada em produção sem o ok do Wellington.
+- **Produção ainda não tem usuários reais** (declarado pelo Wellington em 06/12/2026), mas pode ter contas de teste dele. Mesmo assim: nenhuma limpeza sem listar os usuários antes, nada de conta criada em produção sem o ok dele, e nenhum `TRUNCATE`/`DELETE` sem autorização explícita. **Não afirmar "produção não tem usuários" em relatório ou PR sem consulta de contagem feita pelo Wellington.** Quando surgirem usuários reais, ele avisa e esta regra volta a ser estrita.
 - Não desligar validações, limite de tentativas, filtro do dono, `forbid`, constraints ou checks do CI para "passar".
 - **CORS:** nunca liberar `Authorization` nem credenciais.
 - Dependências e actions: uma por vez, changelog lido no repositório oficial, actions e binários por SHA conferido.
