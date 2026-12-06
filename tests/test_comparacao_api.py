@@ -244,6 +244,28 @@ class TestComunidade:
         assert item["comunidade"] is None
         assert item["mercado"] is None
 
+    def test_categoria_de_servico_tem_referencia(self, client, fabrica, cenario):
+        c = cenario
+        servico = {
+            **CORREIA,
+            "id_categoria": 33,
+            "descricao": "Mão de obra freios",
+            "tipo": "MAO_OBRA",
+        }
+        contribuir(client, fabrica, c["modelo"], CINCO, item=servico)
+        id_orcamento = lancar(
+            client, fabrica, c["dono"], c["veic_dono"], [servico], decisao=None
+        )
+        r = client.get(url(c["veic_dono"], id_orcamento), headers=c["dono"])
+        assert r.status_code == 200
+        [item] = r.json()
+        assert item["comunidade"] == {
+            "mediana": "430.00",
+            "usuarios": 5,
+            "diferenca_percentual": "60.5",
+        }
+        assert item["mercado"] is None
+
     def test_mercado_so_da_fonte_manual(self, client, cenario, faixa_historico):
         item = comparar(client, cenario)
         assert item["mercado"] == {"valor_min": "350.00", "valor_max": "500.00"}
