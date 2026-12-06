@@ -43,7 +43,17 @@ INSERT INTO categorias_item (id, nome, grupo, intervalo_km, intervalo_meses) VAL
 (27, 'Kit embreagem',                'TRANSMISSAO', NULL,  NULL),
 (28, 'Mão de obra',                  'SERVICOS',    NULL,  NULL),
 (29, 'Material de consumo/diversos', 'SERVICOS',    NULL,  NULL),
-(30, 'Diagnóstico com scanner',      'SERVICOS',    NULL,  NULL);
+(30, 'Diagnóstico com scanner',      'SERVICOS',    NULL,  NULL),
+(31, 'Serviço: troca de óleo e filtros',        'SERVICOS', NULL, NULL),
+(32, 'Serviço: revisão periódica',              'SERVICOS', NULL, NULL),
+(33, 'Serviço: freios',                         'SERVICOS', NULL, NULL),
+(34, 'Serviço: correia dentada e bomba d''água', 'SERVICOS', NULL, NULL),
+(35, 'Serviço: embreagem',                      'SERVICOS', NULL, NULL),
+(36, 'Serviço: suspensão',                      'SERVICOS', NULL, NULL),
+(37, 'Serviço: injeção eletrônica',             'SERVICOS', NULL, NULL),
+(38, 'Serviço: ignição',                        'SERVICOS', NULL, NULL),
+(39, 'Serviço: arrefecimento',                  'SERVICOS', NULL, NULL),
+(40, 'Serviço: elétrica',                       'SERVICOS', NULL, NULL);
 
 INSERT INTO precos_referencia (id, id_categoria, descricao, valor_min, valor_max, fonte) VALUES
 (1,  1,  'Óleo semissintético (litro)',       30.00,   45.00, 'MANUAL'),

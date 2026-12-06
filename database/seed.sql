@@ -71,7 +71,17 @@ INSERT INTO categorias_item (id, nome, grupo, intervalo_km, intervalo_meses) VAL
 (27, 'Kit embreagem',                'TRANSMISSAO', NULL,  NULL),
 (28, 'Mão de obra',                  'SERVICOS',    NULL,  NULL),
 (29, 'Material de consumo/diversos', 'SERVICOS',    NULL,  NULL),
-(30, 'Diagnóstico com scanner',      'SERVICOS',    NULL,  NULL);
+(30, 'Diagnóstico com scanner',      'SERVICOS',    NULL,  NULL),
+(31, 'Serviço: troca de óleo e filtros',        'SERVICOS', NULL, NULL),
+(32, 'Serviço: revisão periódica',              'SERVICOS', NULL, NULL),
+(33, 'Serviço: freios',                         'SERVICOS', NULL, NULL),
+(34, 'Serviço: correia dentada e bomba d''água', 'SERVICOS', NULL, NULL),
+(35, 'Serviço: embreagem',                      'SERVICOS', NULL, NULL),
+(36, 'Serviço: suspensão',                      'SERVICOS', NULL, NULL),
+(37, 'Serviço: injeção eletrônica',             'SERVICOS', NULL, NULL),
+(38, 'Serviço: ignição',                        'SERVICOS', NULL, NULL),
+(39, 'Serviço: arrefecimento',                  'SERVICOS', NULL, NULL),
+(40, 'Serviço: elétrica',                       'SERVICOS', NULL, NULL);
 
 -- DADOS: PREÇOS DE REFERÊNCIA (MANUAL)
 -- 1-10: faixas de teste dos alertas (casos #3, #8, #11, #13).
@@ -79,7 +89,7 @@ INSERT INTO categorias_item (id, nome, grupo, intervalo_km, intervalo_meses) VAL
 -- Mecânico = LdM, Buscapé), marcas de reposição, carros populares a SUV médio (inclusive diesel).
 -- valor_min = menor preço achado, arredondado para baixo (de 5 em 5).
 -- valor_max = maior preço achado x 1,5 (revenda da oficina), arredondado para cima (de 10 em 10).
--- Sem faixa: mão de obra e serviços (24, 28, 30) e consumíveis (29).
+-- Sem faixa: mão de obra e serviços (24, 28, 30, 31 a 40) e consumíveis (29).
 
 INSERT INTO precos_referencia (id, id_categoria, descricao, valor_min, valor_max, fonte) VALUES
 (1,  1,  'Óleo semissintético (litro)',       30.00,   45.00, 'MANUAL'),
