@@ -19,6 +19,7 @@
 - **Fato:** o "comparador" é a comparação de cada item com a **comunidade** (outros usuários, mesmo carro, mesma categoria), não entre orçamentos do próprio usuário. Regras em `api/comparacao.py`; parâmetros (`MINIMO_USUARIOS_COMUNIDADE`, `MESES_COMUNIDADE`, `CATEGORIAS_SEM_COMPARACAO`) em `api/config.py`.
 - **Armadilha:** normalizar texto no SQL exige `lower()` com collation `und-x-icu`; com a collation `C`, o teste com `FÍAT` e `GÓL` cai (mutação medida em 05/12/2026). `translate` tira os acentos sem precisar da extensão `unaccent`.
 - **Armadilha:** teste que depende de dados de vários usuários usa um modelo de carro único por teste (`modelo_unico` em `test_comparacao_api.py`), senão o seed e outros testes entram na mediana.
+- **Fato:** as categorias de serviço (31 a 40, grupo `SERVICOS`) não têm intervalo de km nem de meses, para não disparar `TROCA_RECENTE` pela mão de obra (o alerta vem da peça), e não têm faixa `MANUAL`.
 - **Hipótese:** o `TROCA_RECENTE` ficaria mais preciso lendo a data e o km das manutenções em vez dos orçamentos aprovados. Não medido.
 
 ## Catálogo e CORS
@@ -27,7 +28,9 @@
 
 ## Banco/Alembic
 
-- **Fato:** o `bdrevisa_teste` local é criado pelo `schema.sql` e não tem `alembic_version`; para aplicar uma migração nova nele: `alembic stamp <versão anterior>` e `alembic upgrade head`.
+- **Fato:** o banco de teste do CI é recriado do `schema.sql` + `seed.sql`, sem `alembic_version`. O `bdrevisa_teste` local já tem a tabela (estava em `5e1c7a9d2b40` em 06/12/2026): migração nova entra nele com `alembic upgrade head`; se faltar a tabela, `alembic stamp <versão anterior>` antes.
+- **Fato:** migração de dados com ids fixos termina com `setval` da sequência; sem ele, depois de descer e subir, a próxima linha colide com um id fixo (mutação medida em 06/12/2026, `8328f58c2cce`). As mesmas linhas vão para o `seed.sql` e o `catalogo.sql`, e o `tests/test_categorias.py` confere migração × banco × seed.
+- **Fato (06/12/2026):** banco novo criado pelo `schema.sql` (caminho do `compose`, sem `alembic_version`) quebra no `alembic upgrade head`: a `5e1c7a9d2b40` tenta criar a `ck_manutencoes_km`, que já existe (`DuplicateObject`). Pendente; produção não passa por esse caminho.
 - **Fato:** o contêiner roda `alembic upgrade head` na subida, então a migração vai para o Neon no deploy do merge.
 - **Fato:** restrição criada por migração leva nome explícito (`ck_manutencoes_km`), igual no `schema.sql`, para o `downgrade` conseguir apagá-la.
 - **Armadilha:** o PostgreSQL local é 18; o CI usa 16.
@@ -38,6 +41,7 @@
 
 - **Fato:** o detector de lixo (`banco_sem_lixo` no `conftest.py`) conta as tabelas inteiras: duas execuções de pytest ao mesmo tempo no mesmo banco dão falso "lixo".
 - **Fato:** arquivo novo criado pelo Claude Code sai em LF; converter para CRLF antes do commit.
+- **Armadilha:** o `sed -i` do Git Bash grava o arquivo em LF (tira o CRLF do arquivo inteiro). Editar arquivo CRLF com Python lendo e gravando bytes.
 - **Fato:** o `ruff` fica na mesma versão no `requirements_dev.txt`, no CI e no pre-commit; o Dependabot sobe só o primeiro e precisa ser revertido ou alinhado nos três.
 
 ## App mobile
@@ -45,5 +49,7 @@
 ## Decisões
 
 - **05/12/2026:** comparação com a comunidade: marca e modelo normalizados + combustível; categoria e valor unitário; só aprovados de 24 meses; mínimo de 5 usuários; mediana com um valor por usuário; sem dados, a faixa `MANUAL`; nada de orçamento fictício. Categorias de mão de obra por serviço ficam para o item seguinte. Decisão do Wellington, seguindo as recomendações.
+
+- **06/12/2026:** categorias de mão de obra por serviço: 10 categorias "Serviço: ..." por sistema do carro (ids 31 a 40), grupo `SERVICOS`, sem intervalo e sem faixa de mercado; "Mão de obra" e "Material de consumo/diversos" continuam genéricas e fora da comparação; itens antigos não são reclassificados. Comparação com a comunidade só com contas de mais de 30 dias: decidido, ainda não feito. Decisões do Wellington.
 
 - **04/12/2026:** manutenção só a partir de orçamento aprovado, por rota própria; manutenção sem orçamento fica para depois (o banco exige `id_orcamento`). Decisão do Wellington, seguindo a recomendação.

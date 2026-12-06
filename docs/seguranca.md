@@ -177,7 +177,7 @@ A última linha é esperada: cada uma dessas camadas, sozinha, é redundante com
 - A consulta interna parte do **veículo já validado**: fica de fora o dono desse veículo, e marca, modelo e combustível vêm desse objeto.
 - A resposta é uma lista branca (`response_model`): mediana, quantidade de usuários e diferença; nenhum valor individual, mínimo, máximo, oficina ou descrição de terceiros.
 - Mínimo de **5 usuários diferentes**; **mediana**, não média; **um valor por usuário** (a mediana dos valores dele).
-- Só orçamentos `APROVADO`, dos últimos 24 meses (`inicio_janela`), com valor maior que zero; categorias genéricas ("Mão de obra", "Material de consumo/diversos") sem referência.
+- Só orçamentos `APROVADO`, dos últimos 24 meses (`inicio_janela`), com valor maior que zero; categorias genéricas ("Mão de obra", "Material de consumo/diversos") sem referência. As categorias de serviço ("Serviço: freios" e outras, ids 31 a 40) separam a mão de obra por sistema do carro e têm referência como qualquer categoria.
 - A faixa de mercado vem só da fonte `MANUAL`: uma faixa futura calculada dos preços dos usuários (`HISTORICO`) não entra no campo `mercado`.
 
 **Garantia.** Mutações medidas em 05/12/2026 (arquivos `test_comparacao.py` e `test_comparacao_api.py`, 70 testes):
@@ -200,6 +200,17 @@ A última linha é esperada: cada uma dessas camadas, sozinha, é redundante com
 | Categoria genérica só na consulta | **0** |
 
 A última linha é esperada: tirar a categoria genérica da consulta só poupa trabalho ao banco; quem garante que ela fica sem referência é a regra da resposta, que derruba 1 teste.
+
+**Categorias de serviço (06/12/2026).** A migração `8328f58c2cce` insere as categorias com ids fixos (31 a 40). Se a sequência do id não for acertada depois, a próxima categoria criada recebe um id que já existe e o cadastro quebra. Mutações medidas:
+
+| Mutação | Resultado |
+|---|---|
+| Categoria de serviço (33) posta na lista de genéricas | 2 testes caem (`test_categorias.py`, `test_comparacao_api.py`) |
+| Nome de uma categoria diferente no `seed.sql` e na migração | 1 teste cai (`test_categorias.py`) |
+| Grupo `MOTOR` ou intervalo de 10.000 km numa categoria de serviço do `seed.sql` | 1 teste cai em cada (`test_categorias.py`) |
+| Migração sem acertar a sequência (`setval`) | numa cópia do banco, depois de descer e subir, a próxima categoria colide com um id fixo (`UniqueViolation`) |
+
+As contas falsas descritas abaixo valem igual para as categorias de serviço: é o mesmo cálculo.
 
 **O que a defesa não cobre.** Contas falsas. Com 4 contas e valores escolhidos (2 muito baixos e 2 muito altos), a mediana dos 5 passa a ser exatamente o valor do 5º usuário. O atacante descobre um preço pago nos últimos 24 meses, sem saber por quem, em que oficina ou quando. Com 5 contas, ele define sozinho a referência de um carro que ainda não tem usuários reais. Mesmo sem contas falsas, quem acompanha a resposta ao longo do tempo vê a mediana mudar quando `usuarios` passa de 5 para 6, o que dá uma ideia aproximada do valor de quem entrou. Os casos estão em "Limites conhecidos".
 
@@ -554,11 +565,11 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
 | 🟡 401, 404, 409 e 429 fora do `/openapi.json` | o fuzzing não confere se o código de status está documentado | documentar as respostas nas rotas |
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
-| 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | aceito; revisar com usuários reais (arredondar a mediana, exigir conta mais antiga ou com manutenção registrada) |
+| 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | decidido em 06/12/2026, ainda não feito: só contar contas com mais de 30 dias; arredondar a mediana segue em aberto |
 | 🟡 Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta; com muitos orçamentos a rota fica cara | coluna normalizada e índice quando o volume crescer |
 | 🟡 Imagens base por tag | ver "Cadeia de suprimentos" | depois do marco |
 | 🟡 `GET /categorias` aberto a qualquer origem | qualquer site ou script lê o catálogo e pode chamar a rota em volume (sem limite por IP nessa rota); o catálogo não tem dado pessoal | limite por IP na rota se o volume crescer |
-| 🟡 Contas criadas por aplicativo de terceiros | o cadastro aceita pedido de qualquer site; produção passa a ter contas reais (o primeiro cliente foi um trabalho acadêmico em Expo Snack), sem rota para apagá-las | rota de apagar conta antes de divulgar o aplicativo; até lá, limpeza pelo banco |
+| 🟡 Contas criadas por aplicativo de terceiros | o cadastro aceita pedido de qualquer site; contas criadas assim vão para produção (o primeiro cliente foi um trabalho acadêmico em Expo Snack), sem rota para apagá-las | rota de apagar conta antes de divulgar o aplicativo; até lá, limpeza pelo banco |
 
 ## Como reproduzir
 
