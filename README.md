@@ -160,7 +160,7 @@ Decisões da imagem (`Dockerfile`):
 - **Dois estágios:** o primeiro instala as dependências em um ambiente virtual; o segundo copia só esse ambiente, a `api/` e o `alembic/`. Ferramentas de desenvolvimento, testes e exercícios não entram.
 - **Lista branca no `.dockerignore`:** tudo é ignorado, menos o que a imagem precisa. O `.env` e o `.git` nunca chegam ao contexto do build, mesmo que alguém acrescente um `COPY . .` por engano.
 - **Usuário não root (`uid` 10001):** se uma falha na API permitir executar comandos, eles rodam sem privilégio. No `compose.yaml` o contêiner ainda tem sistema de arquivos somente leitura, nenhuma *capability* e limite de 512 MB de memória.
-- **Migrações na subida:** o contêiner roda `alembic upgrade head` antes do `uvicorn`. Em um banco criado pelo `schema.sql` as migrações não mudam nada, só registram a versão.
+- **Migrações na subida:** o contêiner roda `alembic upgrade head` antes do `uvicorn`. O banco precisa já ter a versão registrada (`alembic stamp head` na criação, ver [Migrações do banco](#migrações-do-banco-alembic)); num banco novo sem a versão, o `upgrade` tenta refazer o que o `schema.sql` já criou e falha (ver [Limitações conhecidas](#limitações-conhecidas)).
 - **Segredos fora da imagem:** `DATABASE_URL` e `JWT_SECRET` chegam por variável de ambiente.
 
 **Banco de produção:** `database/schema.sql` e depois `database/catalogo.sql` (oficinas, categorias e faixas de preço). O `seed.sql` é só para desenvolvimento e testes: ele apaga tudo e cria usuários de exemplo. O `tests/test_catalogo.py` confere que o catálogo continua igual às linhas do seed e que não apaga nada.
@@ -206,7 +206,7 @@ As mudanças na estrutura do banco passam a ser feitas por migrações do Alembi
 
 ```bash
 alembic stamp head              # banco criado pelo schema.sql: registra a versão atual
-alembic current                 # mostra a versão atual: 5e1c7a9d2b40 (head)
+alembic current                 # mostra a versão atual: 8328f58c2cce (head)
 alembic upgrade head            # banco existente: aplica as migrações que faltam
 ```
 
@@ -215,6 +215,7 @@ alembic upgrade head            # banco existente: aplica as migrações que fal
 | `162a0455a943` | Base: representa o banco criado pelo `schema.sql`, sem executar nada |
 | `33cb4c40f5a3` | Torna `veiculos.ano_modelo` obrigatório (`NOT NULL`); o `downgrade` volta a aceitar vazio |
 | `5e1c7a9d2b40` | Cria a restrição `ck_manutencoes_km` (`km >= 0`) em `manutencoes`, como já existia no orçamento e no veículo; o `downgrade` apaga a restrição |
+| `8328f58c2cce` | Insere as 10 categorias de serviço (ids 31 a 40, grupo `SERVICOS`) e acerta a sequência do id para a próxima categoria não colidir com elas; o `downgrade` apaga essas 10 e é recusado pelo banco se algum item já usar uma delas. Só mexe em dados: o `seed.sql` e o `catalogo.sql` já trazem as mesmas linhas |
 
 O `schema.sql` é mantido igual ao resultado das migrações: um banco criado do zero recebe `stamp head` e já fica na versão mais recente, enquanto um banco existente recebe `upgrade head`. Toda migração é testada antes em uma cópia do banco (`CREATE DATABASE bdrevisa_teste TEMPLATE bdrevisa_pd`), subindo, descendo e subindo de novo.
 
@@ -734,6 +735,7 @@ Regras:
 | Mínimo de 5 usuários | abaixo disso, `comunidade` é `null`: com 1 usuário, a "média" seria o preço exato que aquela pessoa pagou |
 | Faixa de mercado | a faixa `MANUAL` da categoria (menor mínimo e maior máximo), mostrada sempre que existe, com ou sem comunidade |
 | Categorias genéricas | "Mão de obra" e "Material de consumo/diversos" ficam sem referência: misturam serviços diferentes (a mão de obra de uma troca de óleo e a de uma embreagem) |
+| Categorias de serviço | a mão de obra lançada numa categoria "Serviço: ..." (troca de óleo e filtros, revisão periódica, freios, correia dentada e bomba d'água, embreagem, suspensão, injeção eletrônica, ignição, arrefecimento, elétrica) tem referência da comunidade como qualquer categoria; não tem faixa de mercado |
 
 Respostas observadas:
 
@@ -743,6 +745,7 @@ Respostas observadas:
 | 4 outros usuários, ou o 5º com orçamento pendente, recusado, de 1 dia antes da janela, de outro modelo, marca ou combustível, ou com valor zero | 200 | `comunidade` `null`; `mercado` continua |
 | Os 4 outros + o próprio dono em outro veículo do mesmo modelo | 200 | `comunidade` `null` (o dono não conta como comunidade) |
 | Item de "Mão de obra" com 5 usuários | 200 | `comunidade` e `mercado` `null` |
+| Item de "Serviço: freios" com 5 usuários | 200 | `comunidade` com mediana, usuários e diferença; `mercado` `null` |
 | Orçamento sem itens | 200 | `[]` |
 | Sem token ou com token forjado | 401 | — |
 | Orçamento alheio, veículo alheio, ids que não combinam ou inexistentes | 404 | `Orçamento não encontrado.`, corpo idêntico |
@@ -1020,11 +1023,13 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Manutenção não atualiza o `km_atual` do veículo | o km do serviço fica só na manutenção | revisar com o app |
 | `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções | usa a data e o km do orçamento, não os do serviço feito | etapa própria |
 | Listagem de manutenções sem paginação | devolve o histórico inteiro do veículo; o volume por veículo é baixo | quando houver paginação nas listagens |
+| `docker compose up` com banco novo não sobe a API | o banco do `compose` nasce do `schema.sql` + `catalogo.sql`, sem a versão do Alembic; o `upgrade head` da subida tenta recriar a `ck_manutencoes_km` e falha (desde a `5e1c7a9d2b40`); a `8328f58c2cce` também falharia, porque o catálogo já traz os ids 31 a 40. Produção não passa por esse caminho | item próprio |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
 | Oficinas e categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `seed.sql`) | quando o produto pedir |
 | Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
 | "Mesmo carro" pelo texto digitado | `Gol` e `Gol G5` não se juntam; o ano não entra | catálogo de modelos (tabela FIPE) |
-| Mão de obra e material diverso sem comparação | as categorias genéricas misturam serviços diferentes | categorias de serviço (próximo item) |
+| Mão de obra genérica sem comparação | "Mão de obra" e "Material de consumo/diversos" continuam sem referência. A tendência é o usuário escolher a categoria genérica, e não a de serviço; com o piso de 5 usuários por carro e categoria, a referência dos serviços vai demorar a aparecer | revisar com dados reais |
+| Serviço agrupado por sistema | "Serviço: freios" junta serviços de preços diferentes (só pastilhas × pastilhas e discos); o mesmo vale para suspensão e elétrica | revisar com dados reais |
 | Contas falsas mexem na referência | quem cria 5 contas define a mediana de um carro que ainda não tem usuários reais; com usuários reais, precisa de mais contas que eles. O cadastro só é limitado por IP | aceito; revisar com usuários reais |
 | Contas falsas revelam um valor | com 4 contas falsas e valores escolhidos, a mediana passa a ser o valor exato do 5º usuário (sem nome, oficina nem data) | aceito; ver `docs/seguranca.md` |
 | Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta | coluna normalizada quando o volume crescer |
@@ -1147,7 +1152,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)
 - [x] Motor de alertas: troca recente e preço acima da referência
 - [x] Comparador: preço de cada item contra a mediana da comunidade e a faixa de mercado
-- [ ] Categorias de mão de obra por serviço (para comparar a mão de obra)
+- [x] Categorias de mão de obra por serviço (para comparar a mão de obra)
 - [x] Testes automatizados (pytest) e CI (GitHub Actions)
 - [x] Segurança do pipeline (pre-commit, gitleaks, pip-audit, fuzzing)
 - [x] Deploy (Render + Neon)
