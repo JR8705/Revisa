@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import String, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -78,7 +78,9 @@ SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucny"
 
 app = FastAPI()
 app.add_exception_handler(RequestValidationError, validacao_sem_input)
-esquema_oauth = OAuth2PasswordBearer(tokenUrl="/login")
+esquema_bearer = HTTPBearer(
+    description="Cole o access_token devolvido pelo POST /login."
+)
 
 
 CABECALHOS_SEGURANCA = {
@@ -119,8 +121,10 @@ def get_categorias():
         ).all()
 
 
-def usuario_atual(token: str = Depends(esquema_oauth)):
-    id_usuario = ler_token(token)
+def usuario_atual(
+    credenciais: Annotated[HTTPAuthorizationCredentials, Depends(esquema_bearer)],
+):
+    id_usuario = ler_token(credenciais.credentials)
 
     if id_usuario is None:
         raise HTTPException(
