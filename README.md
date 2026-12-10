@@ -730,6 +730,7 @@ Regras:
 | Mesmo carro | marca e modelo iguais depois de minúsculas, sem acento e sem espaços repetidos (`FIAT`, `fiat ` e `Fíat` são o mesmo), e o mesmo combustível. O ano não entra |
 | Mesmo tipo de item | a mesma categoria; a comparação é pelo **valor unitário** (o preço do litro, da peça, do serviço) |
 | O que entra | só itens de orçamentos **aprovados** de **outros** usuários, emitidos nos últimos **24 meses**, com valor maior que zero |
+| Conta com mais de 30 dias | só entram usuários cadastrados há **mais de 30 dias**, contados na hora da consulta: quem cria contas para mexer na referência precisa esperar. O histórico que um usuário novo lança no primeiro dia passa a contar quando a conta completa 30 dias |
 | Um valor por usuário | cada usuário entra com a mediana dos próprios valores; quem lançou 10 orçamentos conta uma vez |
 | Mediana, não média | um valor absurdo não puxa a referência: com 4 × R$ 420 e 1 × R$ 5.000, a média seria R$ 1.336 e a mediana fica em R$ 420 |
 | Mínimo de 5 usuários | abaixo disso, `comunidade` é `null`: com 1 usuário, a "média" seria o preço exato que aquela pessoa pagou |
@@ -742,7 +743,7 @@ Respostas observadas:
 | Requisição | Status | Resultado |
 |---|---|---|
 | 5 outros usuários com o mesmo carro e a mesma categoria | 200 | `comunidade` com mediana, usuários e diferença |
-| 4 outros usuários, ou o 5º com orçamento pendente, recusado, de 1 dia antes da janela, de outro modelo, marca ou combustível, ou com valor zero | 200 | `comunidade` `null`; `mercado` continua |
+| 4 outros usuários, ou o 5º com orçamento pendente, recusado, de 1 dia antes da janela, de outro modelo, marca ou combustível, com valor zero ou com conta de menos de 30 dias | 200 | `comunidade` `null`; `mercado` continua |
 | Os 4 outros + o próprio dono em outro veículo do mesmo modelo | 200 | `comunidade` `null` (o dono não conta como comunidade) |
 | Item de "Mão de obra" com 5 usuários | 200 | `comunidade` e `mercado` `null` |
 | Item de "Serviço: freios" com 5 usuários | 200 | `comunidade` com mediana, usuários e diferença; `mercado` `null` |
@@ -1030,8 +1031,8 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | "Mesmo carro" pelo texto digitado | `Gol` e `Gol G5` não se juntam; o ano não entra | catálogo de modelos (tabela FIPE) |
 | Mão de obra genérica sem comparação | "Mão de obra" e "Material de consumo/diversos" continuam sem referência. A tendência é o usuário escolher a categoria genérica, e não a de serviço; com o piso de 5 usuários por carro e categoria, a referência dos serviços vai demorar a aparecer | revisar com dados reais |
 | Serviço agrupado por sistema | "Serviço: freios" junta serviços de preços diferentes (só pastilhas × pastilhas e discos); o mesmo vale para suspensão e elétrica | revisar com dados reais |
-| Contas falsas mexem na referência | quem cria 5 contas define a mediana de um carro que ainda não tem usuários reais; com usuários reais, precisa de mais contas que eles. O cadastro só é limitado por IP | aceito; revisar com usuários reais |
-| Contas falsas revelam um valor | com 4 contas falsas e valores escolhidos, a mediana passa a ser o valor exato do 5º usuário (sem nome, oficina nem data) | aceito; ver `docs/seguranca.md` |
+| Contas falsas mexem na referência | quem cria 5 contas e espera 30 dias define a mediana de um carro que ainda não tem usuários reais; com usuários reais, precisa de mais contas que eles. O cadastro só é limitado por IP | aceito; revisar com usuários reais (arredondar a mediana) |
+| Contas falsas revelam um valor | com 4 contas falsas de mais de 30 dias e valores escolhidos, a mediana passa a ser o valor exato do 5º usuário (sem nome, oficina nem data) | aceito; ver `docs/seguranca.md` |
 | Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta | coluna normalizada quando o volume crescer |
 | 401, 404 e 409 fora do `/openapi.json` | as rotas só documentam 200/201 e 422; o fuzzing não confere o status code (`status_code_conformance`) | documentar `responses` nas rotas |
 

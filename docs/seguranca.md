@@ -178,6 +178,7 @@ A última linha é esperada: cada uma dessas camadas, sozinha, é redundante com
 - A resposta é uma lista branca (`response_model`): mediana, quantidade de usuários e diferença; nenhum valor individual, mínimo, máximo, oficina ou descrição de terceiros.
 - Mínimo de **5 usuários diferentes**; **mediana**, não média; **um valor por usuário** (a mediana dos valores dele).
 - Só orçamentos `APROVADO`, dos últimos 24 meses (`inicio_janela`), com valor maior que zero; categorias genéricas ("Mão de obra", "Material de consumo/diversos") sem referência. As categorias de serviço ("Serviço: freios" e outras, ids 31 a 40) separam a mão de obra por sistema do carro e têm referência como qualquer categoria.
+- Só contam usuários cadastrados há **mais de 30 dias** (`DIAS_CONTA_COMUNIDADE`), contados na hora da consulta pelo relógio do banco: contas criadas para forjar a referência precisam esperar.
 - A faixa de mercado vem só da fonte `MANUAL`: uma faixa futura calculada dos preços dos usuários (`HISTORICO`) não entra no campo `mercado`.
 
 **Garantia.** Mutações medidas em 05/12/2026 (arquivos `test_comparacao.py` e `test_comparacao_api.py`, 70 testes):
@@ -212,7 +213,18 @@ A última linha é esperada: tirar a categoria genérica da consulta só poupa t
 
 As contas falsas descritas abaixo valem igual para as categorias de serviço: é o mesmo cálculo.
 
-**O que a defesa não cobre.** Contas falsas. Com 4 contas e valores escolhidos (2 muito baixos e 2 muito altos), a mediana dos 5 passa a ser exatamente o valor do 5º usuário. O atacante descobre um preço pago nos últimos 24 meses, sem saber por quem, em que oficina ou quando. Com 5 contas, ele define sozinho a referência de um carro que ainda não tem usuários reais. Mesmo sem contas falsas, quem acompanha a resposta ao longo do tempo vê a mediana mudar quando `usuarios` passa de 5 para 6, o que dá uma ideia aproximada do valor de quem entrou. Os casos estão em "Limites conhecidos".
+**Idade da conta (06/12/2026).** Cenário: o cadastro é aberto, e 5 contas criadas na hora bastavam para forjar a referência de um carro. Agora a consulta da comunidade só conta usuários com conta de mais de 30 dias. Os testes envelhecem as contas no banco (`criado_em`); os que provam que alguém não conta por outro motivo (o próprio dono, orçamento pendente, fora da janela, outro carro, valor zero, um valor por usuário) usam conta antiga, para não passarem só por causa da idade. Mutações medidas:
+
+| Mutação | Testes que caem |
+|---|---|
+| Sem o filtro de idade | 3 |
+| 29 dias no lugar de 30 / 31 no lugar de 30 | 1 / 1 |
+| `<=` no lugar de `<` | **0** |
+| Regressão, conferida de novo: sem o dono no `WHERE` / sem tirar o próprio dono / sem o filtro `APROVADO` / janela com `>` / sem combustível / sem marca / sem modelo / sem tirar o valor zero / contar linhas em vez de usuários | 3 / 1 / 2 / 1 / 1 / 1 / 1 / 1 / 2 |
+
+O `<=` é esperado: o teste não consegue criar uma conta com exatamente 30 dias no instante da consulta; a borda é coberta por 30 dias menos 1 minuto (não conta) e mais 1 minuto (conta). "Contar linhas" derruba 2 testes também no `main`; o 3 da tabela de 05/12 veio de outra forma de aplicar a mutação.
+
+**O que a defesa não cobre.** Contas falsas com mais de 30 dias: a idade da conta atrasa o ataque, não o impede. Com 4 contas e valores escolhidos (2 muito baixos e 2 muito altos), a mediana dos 5 passa a ser exatamente o valor do 5º usuário. O atacante descobre um preço pago nos últimos 24 meses, sem saber por quem, em que oficina ou quando. Com 5 contas, ele define sozinho a referência de um carro que ainda não tem usuários reais. Mesmo sem contas falsas, quem acompanha a resposta ao longo do tempo vê a mediana mudar quando `usuarios` passa de 5 para 6, o que dá uma ideia aproximada do valor de quem entrou. Os casos estão em "Limites conhecidos".
 
 ### O que não é IDOR
 
@@ -565,7 +577,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
 | 🟡 401, 404, 409 e 429 fora do `/openapi.json` | o fuzzing não confere se o código de status está documentado | documentar as respostas nas rotas |
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
-| 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | decidido em 06/12/2026, ainda não feito: só contar contas com mais de 30 dias; arredondar a mediana segue em aberto |
+| 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | só contam contas com mais de 30 dias (06/12/2026); arredondar a mediana segue em aberto |
 | 🟡 Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta; com muitos orçamentos a rota fica cara | coluna normalizada e índice quando o volume crescer |
 | 🟡 Imagens base por tag | ver "Cadeia de suprimentos" | depois do marco |
 | 🟡 `GET /categorias` aberto a qualquer origem | qualquer site ou script lê o catálogo e pode chamar a rota em volume (sem limite por IP nessa rota); o catálogo não tem dado pessoal | limite por IP na rota se o volume crescer |
