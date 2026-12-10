@@ -3,12 +3,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, func, update
 from sqlalchemy.orm import Session
 
 from api.database import engine
 from api.enums import FontePrecoEnum
-from api.models import PrecoReferencia
+from api.models import PrecoReferencia, Usuario
 from api.regras import inicio_janela
 from apoio import (
     APROVAR,
@@ -16,6 +16,7 @@ from apoio import (
     TOKENS_FORJADOS,
     cabecalho,
     contar_itens,
+    id_do_token,
     status_no_banco,
     tokens_forjados,
 )
@@ -41,6 +42,7 @@ CORREIA = {
 }
 CINCO = ["400.00", "420.00", "430.00", "450.00", "500.00"]
 QUATRO = CINCO[:4]
+CONTA_ANTIGA = timedelta(days=31)
 
 
 def url(id_veiculo, id_orcamento):
@@ -66,13 +68,26 @@ def lancar(client, fabrica, headers, id_veiculo, itens, decisao=APROVAR, **orcam
     return id_orcamento
 
 
-def contribuir(client, fabrica, modelo, valores, item=CORREIA, **veiculo):
+def envelhecer(headers, idade=CONTA_ANTIGA):
+    with Session(engine) as s:
+        s.execute(
+            update(Usuario)
+            .where(Usuario.id == id_do_token(headers))
+            .values(criado_em=func.now() - idade)
+        )
+        s.commit()
+
+
+def contribuir(
+    client, fabrica, modelo, valores, item=CORREIA, idade=CONTA_ANTIGA, **veiculo
+):
     for valor in valores:
         headers = fabrica.usuario()
         id_veiculo = fabrica.veiculo(headers, modelo=modelo, **veiculo)
         lancar(
             client, fabrica, headers, id_veiculo, [{**item, "valor_unitario": valor}]
         )
+        envelhecer(headers, idade)
 
 
 @pytest.fixture
@@ -137,8 +152,28 @@ class TestComunidade:
         assert item["comunidade"] is None
         assert item["mercado"] == {"valor_min": "350.00", "valor_max": "500.00"}
 
+    def test_cinco_contas_novas_nao_formam_referencia(self, client, fabrica, cenario):
+        contribuir(client, fabrica, cenario["modelo"], CINCO, idade=timedelta(0))
+        assert comparar(client, cenario)["comunidade"] is None
+
+    @pytest.mark.parametrize(
+        ("idade", "conta"),
+        [
+            (timedelta(0), False),
+            (timedelta(days=30) - timedelta(minutes=1), False),
+            (timedelta(days=30) + timedelta(minutes=1), True),
+        ],
+        ids=["nova", "quase-30-dias", "mais-de-30-dias"],
+    )
+    def test_so_conta_com_mais_de_30_dias(self, client, fabrica, cenario, idade, conta):
+        c = cenario
+        contribuir(client, fabrica, c["modelo"], QUATRO)
+        contribuir(client, fabrica, c["modelo"], ["430.00"], idade=idade)
+        assert (comparar(client, c)["comunidade"] is not None) is conta
+
     def test_dono_nao_conta_como_comunidade(self, client, fabrica, cenario):
         c = cenario
+        envelhecer(c["dono"])
         contribuir(client, fabrica, c["modelo"], QUATRO)
         item_dono = {**CORREIA, "valor_unitario": "500.00"}
         lancar(client, fabrica, c["dono"], c["veic_dono_2"], [item_dono])
@@ -149,6 +184,7 @@ class TestComunidade:
         c = cenario
         contribuir(client, fabrica, c["modelo"], QUATRO)
         headers = fabrica.usuario()
+        envelhecer(headers)
         id_veiculo = fabrica.veiculo(headers, modelo=c["modelo"])
         lancar(client, fabrica, headers, id_veiculo, [CORREIA], decisao=decisao)
         assert comparar(client, c)["comunidade"] is None
@@ -161,6 +197,7 @@ class TestComunidade:
         contribuir(client, fabrica, c["modelo"], QUATRO)
         data = inicio_janela(date.today(), 24) - timedelta(days=dias_antes)
         headers = fabrica.usuario()
+        envelhecer(headers)
         id_veiculo = fabrica.veiculo(headers, modelo=c["modelo"])
         lancar(
             client,
@@ -211,6 +248,7 @@ class TestComunidade:
         c = cenario
         contribuir(client, fabrica, c["modelo"], CINCO[:3])
         headers = fabrica.usuario()
+        envelhecer(headers)
         id_veiculo = fabrica.veiculo(headers, modelo=c["modelo"])
         for valor in ["9000.00", "9000.00", "9000.00"]:
             item = {**CORREIA, "valor_unitario": valor}

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Request
@@ -13,6 +13,7 @@ from api.alertas import gerar_alertas
 from api.comparacao import gerar_comparacao, referencia_comunidade
 from api.config import (
     CATEGORIAS_SEM_COMPARACAO,
+    DIAS_CONTA_COMUNIDADE,
     JANELA_CADASTRO,
     JANELA_LOGIN,
     LIMITE_CADASTRO_IP,
@@ -669,8 +670,11 @@ def get_comparacao(
                 )
                 .join(Orcamento, ItemOrcamento.id_orcamento == Orcamento.id)
                 .join(Veiculo, Orcamento.id_veiculo == Veiculo.id)
+                .join(Usuario, Veiculo.id_usuario == Usuario.id)
                 .where(
                     ItemOrcamento.id_categoria.in_(categorias),
+                    Usuario.criado_em
+                    < func.now() - timedelta(days=DIAS_CONTA_COMUNIDADE),
                     ItemOrcamento.valor_unitario > 0,
                     Orcamento.status == StatusOrcamentoEnum.APROVADO,
                     Orcamento.data_emissao
