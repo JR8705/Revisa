@@ -29,9 +29,9 @@
 
 ## Banco/Alembic
 
-- **Fato:** o banco de teste do CI é recriado do `schema.sql` + `seed.sql`, sem `alembic_version`. O `bdrevisa_teste` local já tem a tabela (estava em `5e1c7a9d2b40` em 06/12/2026): migração nova entra nele com `alembic upgrade head`; se faltar a tabela, `alembic stamp <versão anterior>` antes.
+- **Fato (09/12/2026):** o `schema.sql` cria a `alembic_version` com a última migração; todo banco criado por ele (compose, CI, banco novo à mão) já nasce na versão certa. O `bdrevisa_teste` local já tinha a tabela: migração nova entra nele com `alembic upgrade head`; se faltar a tabela, `alembic stamp <versão anterior>` antes.
 - **Fato:** migração de dados com ids fixos termina com `setval` da sequência; sem ele, depois de descer e subir, a próxima linha colide com um id fixo (mutação medida em 06/12/2026, `8328f58c2cce`). As mesmas linhas vão para o `seed.sql` e o `catalogo.sql`, e o `tests/test_categorias.py` confere migração × banco × seed.
-- **Fato (06/12/2026):** banco novo criado pelo `schema.sql` (caminho do `compose`, sem `alembic_version`) quebra no `alembic upgrade head`: a `5e1c7a9d2b40` tenta criar a `ck_manutencoes_km`, que já existe (`DuplicateObject`). Pendente; produção não passa por esse caminho.
+- **Armadilha:** migração nova exige trocar também a versão no `INSERT INTO "alembic_version"` do fim do `schema.sql`; o `tests/test_migracoes.py` cai se esquecer (mutação medida em 09/12/2026). Sem a versão, o `upgrade head` da subida do contêiner refaz as migrações num banco novo e falha (`DuplicateObject` na `ck_manutencoes_km`, reproduzido em 09/12/2026). Não resolver com `stamp` automático no contêiner: esconderia um banco de produção sem versão e pularia migrações.
 - **Fato:** o contêiner roda `alembic upgrade head` na subida, então a migração vai para o Neon no deploy do merge.
 - **Fato:** restrição criada por migração leva nome explícito (`ck_manutencoes_km`), igual no `schema.sql`, para o `downgrade` conseguir apagá-la.
 - **Armadilha:** o PostgreSQL local é 18; o CI usa 16.

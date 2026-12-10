@@ -137,7 +137,7 @@ Para testar a conexão e subir o servidor:
 
 ```bash
 python api/database.py          # deve imprimir: Conexão bem-sucedida! O banco respondeu: 1
-alembic stamp head              # só na primeira vez: registra a versão do banco (ver abaixo)
+alembic upgrade head            # aplica as migrações que faltarem; banco criado antes de 09/12/2026: ver "Migrações do banco"
 uvicorn api.main:app --reload
 ```
 
@@ -160,7 +160,7 @@ Decisões da imagem (`Dockerfile`):
 - **Dois estágios:** o primeiro instala as dependências em um ambiente virtual; o segundo copia só esse ambiente, a `api/` e o `alembic/`. Ferramentas de desenvolvimento, testes e exercícios não entram.
 - **Lista branca no `.dockerignore`:** tudo é ignorado, menos o que a imagem precisa. O `.env` e o `.git` nunca chegam ao contexto do build, mesmo que alguém acrescente um `COPY . .` por engano.
 - **Usuário não root (`uid` 10001):** se uma falha na API permitir executar comandos, eles rodam sem privilégio. No `compose.yaml` o contêiner ainda tem sistema de arquivos somente leitura, nenhuma *capability* e limite de 512 MB de memória.
-- **Migrações na subida:** o contêiner roda `alembic upgrade head` antes do `uvicorn`. O banco precisa já ter a versão registrada (`alembic stamp head` na criação, ver [Migrações do banco](#migrações-do-banco-alembic)); num banco novo sem a versão, o `upgrade` tenta refazer o que o `schema.sql` já criou e falha (ver [Limitações conhecidas](#limitações-conhecidas)).
+- **Migrações na subida:** o contêiner roda `alembic upgrade head` antes do `uvicorn`. O banco criado pelo `schema.sql` já nasce com a versão registrada, então num banco novo o `upgrade` não tem nada a fazer (ver [Migrações do banco](#migrações-do-banco-alembic)).
 - **Segredos fora da imagem:** `DATABASE_URL` e `JWT_SECRET` chegam por variável de ambiente.
 
 **Banco de produção:** `database/schema.sql` e depois `database/catalogo.sql` (oficinas, categorias e faixas de preço). O `seed.sql` é só para desenvolvimento e testes: ele apaga tudo e cria usuários de exemplo. O `tests/test_catalogo.py` confere que o catálogo continua igual às linhas do seed e que não apaga nada.
@@ -202,12 +202,12 @@ O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem
 
 ### Migrações do banco (Alembic)
 
-As mudanças na estrutura do banco passam a ser feitas por migrações do Alembic, guardadas em `alembic/versions/` e aplicadas em ordem. O banco é criado pelo `schema.sql` e pelo `seed.sql`; a primeira migração (`162a0455a943`, "base: banco existente") está vazia e representa esse ponto de partida. Em um banco recém-criado pelo `schema.sql`, que já está na estrutura final, o comando é `alembic stamp head`, que apenas registra a versão na tabela `alembic_version`, sem executar nada:
+As mudanças na estrutura do banco passam a ser feitas por migrações do Alembic, guardadas em `alembic/versions/` e aplicadas em ordem. O banco é criado pelo `schema.sql` e pelo `seed.sql`; a primeira migração (`162a0455a943`, "base: banco existente") está vazia e representa esse ponto de partida. O `schema.sql` já cria a tabela `alembic_version` com a última migração: um banco recém-criado por ele está na estrutura final e o `alembic upgrade head` não executa nada. Antes disso, o banco nascia sem a versão e o `upgrade` tentava refazer as migrações (o `docker compose up` com banco novo não subia a API). Um banco criado por um `schema.sql` mais antigo, sem a tabela, precisa registrar uma vez a versão **em que foi criado**, e não a `head`: o último `schema.sql` sem a tabela corresponde à `8328f58c2cce`. Registrar `head` num banco antigo pularia, sem aviso, as migrações que vieram depois.
 
 ```bash
-alembic stamp head              # banco criado pelo schema.sql: registra a versão atual
 alembic current                 # mostra a versão atual: 8328f58c2cce (head)
 alembic upgrade head            # banco existente: aplica as migrações que faltam
+alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alembic_version; depois, upgrade head
 ```
 
 | Migração | O que faz |
@@ -217,7 +217,7 @@ alembic upgrade head            # banco existente: aplica as migrações que fal
 | `5e1c7a9d2b40` | Cria a restrição `ck_manutencoes_km` (`km >= 0`) em `manutencoes`, como já existia no orçamento e no veículo; o `downgrade` apaga a restrição |
 | `8328f58c2cce` | Insere as 10 categorias de serviço (ids 31 a 40, grupo `SERVICOS`) e acerta a sequência do id para a próxima categoria não colidir com elas; o `downgrade` apaga essas 10 e é recusado pelo banco se algum item já usar uma delas. Só mexe em dados: o `seed.sql` e o `catalogo.sql` já trazem as mesmas linhas |
 
-O `schema.sql` é mantido igual ao resultado das migrações: um banco criado do zero recebe `stamp head` e já fica na versão mais recente, enquanto um banco existente recebe `upgrade head`. Toda migração é testada antes em uma cópia do banco (`CREATE DATABASE bdrevisa_teste TEMPLATE bdrevisa_pd`), subindo, descendo e subindo de novo.
+O `schema.sql` é mantido igual ao resultado das migrações: toda migração nova troca também a versão gravada no fim dele, e o `tests/test_migracoes.py` falha se ela for diferente da última migração. Um banco criado do zero já fica na versão mais recente, enquanto um banco existente recebe `upgrade head`. Toda migração é testada antes em uma cópia do banco (`CREATE DATABASE bdrevisa_teste TEMPLATE bdrevisa_pd`), subindo, descendo e subindo de novo.
 
 O `alembic/env.py` lê a conexão da mesma `DATABASE_URL` do `.env` usada pela API, então o `alembic.ini` continua só com o endereço de exemplo e nenhuma senha vai para o repositório.
 
@@ -1024,7 +1024,6 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Manutenção não atualiza o `km_atual` do veículo | o km do serviço fica só na manutenção | revisar com o app |
 | `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções | usa a data e o km do orçamento, não os do serviço feito | etapa própria |
 | Listagem de manutenções sem paginação | devolve o histórico inteiro do veículo; o volume por veículo é baixo | quando houver paginação nas listagens |
-| `docker compose up` com banco novo não sobe a API | o banco do `compose` nasce do `schema.sql` + `catalogo.sql`, sem a versão do Alembic; o `upgrade head` da subida tenta recriar a `ck_manutencoes_km` e falha (desde a `5e1c7a9d2b40`); a `8328f58c2cce` também falharia, porque o catálogo já traz os ids 31 a 40. Produção não passa por esse caminho | item próprio |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
 | Oficinas e categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `seed.sql`) | quando o produto pedir |
 | Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
