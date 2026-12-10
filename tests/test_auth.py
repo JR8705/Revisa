@@ -17,6 +17,7 @@ from apoio import (
     apagar_usuario,
     cabecalho,
     id_do_token,
+    token_de,
     tokens_forjados,
 )
 
@@ -126,6 +127,31 @@ def test_token_forjado(client, fabrica, nome):
     r = client.get(f"/veiculos/{id_veiculo}", headers=cabecalho(valor))
     assert r.status_code == 401
     assert r.headers.get("www-authenticate") == "Bearer"
+
+
+@pytest.mark.parametrize("esquema", ["Bearer", "Basic", "Token"])
+def test_token_vazio_ou_de_outro_esquema(client, fabrica, esquema):
+    headers = fabrica.usuario()
+    id_veiculo = fabrica.veiculo(headers)
+    valor = esquema if esquema == "Bearer" else f"{esquema} {token_de(headers)}"
+    r = client.get(f"/veiculos/{id_veiculo}", headers=cabecalho(valor))
+    assert r.status_code == 401
+    assert r.headers.get("www-authenticate") == "Bearer"
+
+
+def test_bearer_minusculo_aceito(client, fabrica):
+    headers = fabrica.usuario()
+    id_veiculo = fabrica.veiculo(headers)
+    valor = "bearer " + token_de(headers)
+    r = client.get(f"/veiculos/{id_veiculo}", headers=cabecalho(valor))
+    assert r.status_code == 200
+
+
+def test_swagger_pede_o_token_e_nao_o_login(client):
+    esquemas = client.get("/openapi.json").json()["components"]["securitySchemes"]
+    assert [(e["type"], e.get("scheme")) for e in esquemas.values()] == [
+        ("http", "bearer")
+    ]
 
 
 def test_token_de_usuario_apagado(client, fabrica):
