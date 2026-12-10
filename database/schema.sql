@@ -271,4 +271,13 @@ ADD FOREIGN KEY ("id_orcamento")
 REFERENCES "orcamentos" ("id")
 DEFERRABLE INITIALLY IMMEDIATE;
 
+-- VERSÃO DO ALEMBIC
+
+CREATE TABLE "alembic_version" (
+  "version_num" varchar(32) NOT NULL,
+  CONSTRAINT "alembic_version_pkc" PRIMARY KEY ("version_num")
+);
+
+INSERT INTO "alembic_version" ("version_num") VALUES ('8328f58c2cce');
+
 COMMIT;
