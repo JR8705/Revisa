@@ -244,7 +244,7 @@ Com o servidor rodando, a documentação interativa da API fica em `http://127.0
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/manutencao` | **token** | Registra a manutenção feita a partir de um orçamento `APROVADO` (201); 409 se o orçamento não estiver aprovado ou já tiver manutenção |
 | `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo, da mais recente para a mais antiga (200; lista vazia se não houver) |
 
-O token vai no cabeçalho `Authorization: Bearer <token>`. No `/docs`, o botão **Authorize** ainda não funciona: ele envia o login como formulário e recebe 422 (ver [Limitações conhecidas](#limitações-conhecidas)).
+O token vai no cabeçalho `Authorization: Bearer <token>`. No `/docs`, faça o `POST /login`, copie o `access_token`, clique em **Authorize** e cole só o token (sem a palavra `Bearer`): o Swagger passa a enviá-lo nas rotas protegidas.
 
 ### Cadastro e login
 
@@ -284,7 +284,7 @@ Respostas observadas:
 | `POST /login` com senha errada | 401 | `E-mail ou senha incorretos.` |
 | `POST /login` com e-mail inexistente | 401 | **a mesma** resposta, com o mesmo status e a mesma mensagem |
 | `POST /login` com senha de 129 caracteres ou campo extra | 422 | erro de validação |
-| Rota de veículo sem token | 401 | `Not authenticated` |
+| Rota de veículo sem token, com `Bearer` vazio ou com outro esquema (`Basic`) | 401 | `Not authenticated` |
 | Rota de veículo com token inválido, adulterado ou expirado | 401 | `Token inválido.` |
 | Veículo de outro usuário (leitura, alteração ou exclusão) | 404 | `Veículo não encontrado.`, idêntico ao de um veículo que não existe |
 
@@ -1017,7 +1017,6 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Teto de preço igual para todo veículo | a `precos_referencia` só se liga à categoria: para não dar falso alarme no Compass diesel, o teto fica folgado para o Gol (filtro de combustível: teto R$ 240 para peça de R$ 25 a 50) | etapa própria (coluna nova) |
 | Unidade do item × unidade da faixa | o teto é por unidade (litro, frasco, jogo); se a oficina lançar "par" ou galão, a comparação sai errada | com dados reais (upload) |
 | Faixas de preço são um retrato | pesquisadas em 05/11/2026 no varejo online; o fator 1,5 é decisão, não dado | fonte `HISTORICO`/`EXTERNO` |
-| Botão Authorize do `/docs` | o Swagger envia o login como formulário, e o `POST /login` espera JSON: dá 422. Teste pelo `TestClient` ou por script | revisar |
 | Sem listagem, alteração ou exclusão de orçamentos e itens | só criar e consultar | próximas etapas |
 | Manutenção só a partir de orçamento aprovado | um serviço feito antes de usar o app (sem orçamento) não entra no histórico; o banco exige `id_orcamento` | quando o produto pedir |
 | Manutenção sem alteração, exclusão nem `EM_ANDAMENTO` | nasce `CONCLUIDA` e não muda; um lançamento errado não tem correção pela API | próximas etapas |
