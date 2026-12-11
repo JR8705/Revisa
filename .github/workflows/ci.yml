@@ -63,7 +63,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f database/seed.sql
       - name: Gera um JWT_SECRET descartável
         run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-      - run: pytest -v --cov --cov-report=term-missing
+      - run: pytest -v --cov --cov-report=term-missing --cov-fail-under=95
 
   seguranca:
     runs-on: ubuntu-latest
