@@ -932,7 +932,7 @@ psql -d bdrevisa_teste -f database/seed.sql
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check` e `ruff format --check` |
-| `test` | sobe um PostgreSQL 16 limpo como serviço, carrega `schema.sql` + `seed.sql`, gera um `JWT_SECRET` descartável (`openssl rand -hex 32`) e roda `pytest` (fuzzing incluído) com relatório de cobertura |
+| `test` | sobe um PostgreSQL 16 limpo como serviço, carrega `schema.sql` + `seed.sql`, gera um `JWT_SECRET` descartável (`openssl rand -hex 32`) e roda `pytest` (fuzzing incluído) com relatório de cobertura; falha se a cobertura da `api/` ficar abaixo de 95% (`--cov-fail-under=95` no `ci.yml`) |
 | `seguranca` | `pip-audit` nas dependências fixadas e gitleaks em **todo o histórico** do Git (`fetch-depth: 0`) |
 | `imagem` | monta a imagem Docker, confere que ela não roda como root e varre com o trivy (falha em vulnerabilidade `CRITICAL` ou `HIGH` que já tem correção) |
 
