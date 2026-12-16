@@ -1,16 +1,21 @@
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import jwt
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.orm import Session
 
 from api.config import JWT_ALGORITMO, JWT_SECRET
 from api.database import engine
-from api.models import ItemOrcamento, Orcamento, Usuario
+from api.models import ItemOrcamento, Oficina, Orcamento, Usuario
 
 SENHA = "senhaSegura123"
-ID_OFICINA = 1
+OFICINA_VALIDA = {
+    "nome": "Oficina Teste",
+    "cidade": "Campinas",
+    "telefone": "(19) 3201-1001",
+}
 APROVAR = {"status": "APROVADO"}
 RECUSAR = {"status": "RECUSADO"}
 VEICULO_VALIDO = {
@@ -44,6 +49,40 @@ def apagar_usuario(headers):
     with Session(engine) as s:
         s.execute(delete(Usuario).where(Usuario.id == id_do_token(headers)))
         s.commit()
+
+
+@contextmanager
+def contar_consultas():
+    consultas = []
+
+    def anotar(conexao, cursor, comando, *args):
+        consultas.append(comando)
+
+    event.listen(engine, "before_cursor_execute", anotar)
+    try:
+        yield consultas
+    finally:
+        event.remove(engine, "before_cursor_execute", anotar)
+
+
+@contextmanager
+def oficina_sem_dono():
+    with Session(engine) as s:
+        oficina = Oficina(nome="Oficina Antiga Sem Dono")
+        s.add(oficina)
+        s.commit()
+        id_oficina = oficina.id
+    try:
+        yield id_oficina
+    finally:
+        with Session(engine) as s:
+            orcamentos = select(Orcamento.id).where(Orcamento.id_oficina == id_oficina)
+            s.execute(
+                delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
+            )
+            s.execute(delete(Orcamento).where(Orcamento.id_oficina == id_oficina))
+            s.execute(delete(Oficina).where(Oficina.id == id_oficina))
+            s.commit()
 
 
 def status_no_banco(id_orcamento):

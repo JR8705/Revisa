@@ -16,3 +16,43 @@ def test_openapi_usa_nome_e_versao(client):
     info = client.get("/openapi.json").json()["info"]
     assert info["title"] == NOME_API
     assert info["version"] == VERSAO_API
+
+
+ROTAS_COM_409 = {
+    ("/usuarios", "post"),
+    ("/veiculos/{id_veiculo}", "delete"),
+    ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}", "patch"),
+    ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens", "post"),
+    ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/manutencao", "post"),
+}
+ERRO = {"$ref": "#/components/schemas/ErroResposta"}
+
+
+def rotas(client):
+    for caminho, metodos in client.get("/openapi.json").json()["paths"].items():
+        for metodo, operacao in metodos.items():
+            yield caminho, metodo, operacao
+
+
+def esquema(operacao, codigo):
+    return operacao["responses"][codigo]["content"]["application/json"]["schema"]
+
+
+def test_openapi_documenta_401_404_e_409(client):
+    vistos = set()
+    for caminho, metodo, operacao in rotas(client):
+        codigos = set(operacao["responses"])
+        if "security" in operacao or caminho == "/login":
+            assert esquema(operacao, "401") == ERRO, (caminho, metodo)
+        else:
+            assert "401" not in codigos, (caminho, metodo)
+        if "{" in caminho:
+            assert esquema(operacao, "404") == ERRO, (caminho, metodo)
+        else:
+            assert "404" not in codigos, (caminho, metodo)
+        if (caminho, metodo) in ROTAS_COM_409:
+            assert esquema(operacao, "409") == ERRO, (caminho, metodo)
+            vistos.add((caminho, metodo))
+        else:
+            assert "409" not in codigos, (caminho, metodo)
+    assert vistos == ROTAS_COM_409
