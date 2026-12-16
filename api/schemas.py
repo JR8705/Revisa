@@ -143,6 +143,41 @@ class OrcamentoDetalheResposta(OrcamentoResposta):
     total: Decimal
 
 
+class OrcamentoResumoResposta(OrcamentoResposta):
+    total: Decimal
+
+
+class OficinaCriar(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        json_schema_extra={
+            "examples": [
+                {
+                    "nome": "Auto Center Primavera",
+                    "cidade": "Campinas",
+                    "telefone": "(19) 3201-1001",
+                }
+            ]
+        },
+    )
+
+    nome: Texto = Field(min_length=2, max_length=120)
+    cidade: Texto | None = Field(default=None, min_length=2, max_length=80)
+    telefone: Texto | None = Field(
+        default=None, min_length=8, max_length=20, pattern=r"^[0-9 ()+-]+$"
+    )
+
+
+class OficinaResposta(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    nome: str
+    cidade: str | None
+    telefone: str | None
+
+
 class ItemOrcamentoCriar(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -241,6 +276,10 @@ class ReferenciaMercado(BaseModel):
 class ComparacaoItemResposta(ItemOrcamentoResposta):
     comunidade: ReferenciaComunidade | None
     mercado: ReferenciaMercado | None
+
+
+class ErroResposta(BaseModel):
+    detail: str
 
 
 class StatusResposta(BaseModel):

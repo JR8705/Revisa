@@ -9,7 +9,14 @@ from sqlalchemy.orm import Session
 
 from api.database import engine
 from api.main import app
-from api.models import ItemOrcamento, Manutencao, Orcamento, Usuario, Veiculo
+from api.models import (
+    ItemOrcamento,
+    Manutencao,
+    Oficina,
+    Orcamento,
+    Usuario,
+    Veiculo,
+)
 from apoio import SENHA, VEICULO_VALIDO, contar_itens
 
 pytestmark = pytest.mark.fuzz
@@ -35,6 +42,7 @@ def apagar_usuarios_novos(ultimo_id):
         )
         s.execute(delete(Orcamento).where(Orcamento.id.in_(orcamentos)))
         s.execute(delete(Veiculo).where(Veiculo.id.in_(veiculos)))
+        s.execute(delete(Oficina).where(Oficina.id_usuario.in_(usuarios)))
         s.execute(delete(Usuario).where(Usuario.id > ultimo_id))
         s.commit()
 
