@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 
 BANCO = Path(__file__).resolve().parent.parent / "database"
-TABELAS = ["oficinas", "categorias_item", "precos_referencia"]
-SO_NO_SEED = ["usuarios", "veiculos", "orcamentos", "itens_orcamento"]
+TABELAS = ["categorias_item", "precos_referencia"]
+SO_NO_SEED = ["usuarios", "oficinas", "veiculos", "orcamentos", "itens_orcamento"]
 
 
 def bloco(texto, tabela):

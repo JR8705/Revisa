@@ -1,4 +1,4 @@
-// Revisa — Modelo de dados v8 (motorização separada em combustível, cilindrada e turbo)
+// Revisa — Modelo de dados v9 (oficina com dono)
 // Padrão: snake_case, tabelas no plural, FK à esquerda nas Refs, enums sem acento
 
 Enum status_orcamento {
@@ -125,10 +125,15 @@ Table veiculos {
 
 Table oficinas {
   id integer [pk, increment]
+  id_usuario integer [ref: > usuarios.id, note: 'Dono da oficina. Nulo = oficina antiga sem dono: fora da lista e de orçamentos novos']
   nome varchar(120) [not null]
   cidade varchar(80)
   telefone varchar(20)
   criado_em timestamptz [not null, default: `now()`]
+
+  indexes {
+    id_usuario [name: 'ix_oficinas_id_usuario']
+  }
 }
 
 Table orcamentos {
