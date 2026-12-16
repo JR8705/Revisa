@@ -1,10 +1,119 @@
 # Revisa
 
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
+![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**: extrai os itens do orçamento, compara preços com o histórico e sinaliza cobranças suspeitas antes de você aprovar o serviço.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 645 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
-> **Status:** em desenvolvimento. A modelagem do banco de dados está concluída; a API tem cadastro de usuário, login com token (JWT), o CRUD de veículos, o registro de orçamentos com itens e total calculado, a aprovação ou recusa do orçamento, os alertas automáticos (mão de obra alta, item duplicado, valor zerado, preço acima da referência e troca recente) e o histórico de manutenções, registradas a partir dos orçamentos aprovados. Cada usuário só enxerga e altera os próprios dados, inclusive os orçamentos e as manutenções, cujo dono vem do veículo. 555 testes automatizados (pytest, inclusive fuzzing com Schemathesis) e verificações de segurança (segredos, dependências e imagem Docker) rodam no GitHub Actions a cada push. O upload do orçamento ainda será criado.
+Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
+
+**API publicada:** https://revisa-api-cmio.onrender.com · **Documentação interativa (Swagger):** https://revisa-api-cmio.onrender.com/docs
+
+> ⏳ **Primeiro acesso lento:** a API roda no plano gratuito do Render e dorme depois de 15 minutos sem uso. O primeiro pedido acorda o servidor e pode levar cerca de um minuto; os seguintes são imediatos.
+
+## Stack
+
+| Camada | Tecnologia |
+|---|---|
+| API | Python 3.14, FastAPI, Pydantic |
+| Banco | PostgreSQL 16, SQLAlchemy 2, Alembic (migrações) |
+| Autenticação | JWT (PyJWT), hash de senha Argon2 |
+| Testes | Pytest contra PostgreSQL real, pytest-cov (mínimo de 95% no CI), Schemathesis (fuzzing) |
+| Infraestrutura | Docker (imagem não root), GitHub Actions, Render (API) e Neon (banco) |
+
+## Destaques de segurança
+
+Cada item tem teste automatizado; os detalhes (cenário de ataque, defesa e a prova de que o teste cai se a defesa for removida) estão em [`docs/seguranca.md`](docs/seguranca.md).
+
+- **Senhas com Argon2** e **login com resposta igual** para e-mail inexistente e senha errada (mesma mensagem e tempo equivalente), para não revelar quais contas existem.
+- **JWT** assinado com segredo lido do ambiente; a API não sobe sem ele ou com ele curto demais. Os testes cobrem 11 formas de token forjado.
+- **Isolamento entre usuários:** o dono dos dados entra no `WHERE` de toda consulta, inclusive nos recursos aninhados (orçamento → veículo → usuário). Recurso de outro usuário responde 404, como se não existisse. Testado contra IDOR direto, aninhado e lateral.
+- **Limite de tentativas** no login (por e-mail e por IP) e no cadastro, com 429 e `Retry-After`. Um teste de rajada achou uma corrida (30 logins simultâneos passavam pelo limite de 5); a correção checa e registra na mesma trava.
+- **Concorrência:** aprovar e recusar o mesmo orçamento ao mesmo tempo é serializado com trava de linha (`SELECT ... FOR UPDATE`).
+- **Validação de entrada:** schemas com `extra="forbid"`; byte nulo, `Infinity` e ids acima do limite do `INTEGER` viram 422, nunca 500 (achados por fuzzing e corrigidos).
+- **Privacidade na comparação com a comunidade:** só valores agregados (mediana), com no mínimo 5 usuários diferentes, contando só contas com mais de 30 dias.
+- **CORS restrito:** sem credenciais e sem o cabeçalho `Authorization`, então nenhum site de terceiros chama rotas autenticadas pelo navegador.
+- **Cadeia de suprimentos:** actions fixadas por SHA, gitleaks no histórico inteiro, `pip-audit` nas dependências e trivy na imagem Docker a cada push; o deploy só acontece com os 4 checks verdes.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    cliente["Cliente<br/>(Swagger, app Expo)"] -->|HTTPS + JWT| api
+    subgraph render["Render: contêiner Docker, usuário não root"]
+        api["FastAPI<br/>api/main.py"] --> validacao["Schemas Pydantic<br/>api/schemas.py"]
+        api --> limite["Limite de tentativas<br/>api/limite.py"]
+        api --> regras["Regras e alertas<br/>api/regras.py, api/alertas.py"]
+        api --> orm["SQLAlchemy<br/>dono no WHERE"]
+    end
+    orm -->|TLS| banco[("Neon<br/>PostgreSQL 16")]
+    ci["GitHub Actions<br/>lint · test · seguranca · imagem"] -->|deploy só com CI verde| render
+```
+
+## Testar pelo Swagger
+
+1. Abra https://revisa-api-cmio.onrender.com/docs (lembre do primeiro acesso lento).
+2. `POST /usuarios`: crie sua conta.
+3. `POST /login`: copie o `access_token` da resposta.
+4. Clique em **Authorize**, cole só o token (sem a palavra `Bearer`) e confirme.
+5. `POST /veiculos` → `POST /veiculos/{id_veiculo}/orcamentos` (use `"id_oficina": 1`, uma oficina fictícia do catálogo) → `POST .../itens` (os ids de categoria vêm de `GET /categorias`) → `GET .../alertas`. Experimente lançar o mesmo item duas vezes ou mão de obra alta.
+6. Para ver o isolamento: crie uma segunda conta, faça login com ela e tente ler o veículo da primeira. A resposta é 404.
+
+## Como rodar localmente
+
+**Com Docker** (sobe a API e um PostgreSQL local):
+
+```bash
+cp .env.example .env            # preencha o JWT_SECRET (ver abaixo)
+docker compose up --build -d    # API em http://127.0.0.1:8000/docs
+docker compose down -v          # desliga e apaga o banco local
+```
+
+**Sem Docker** (Python 3.11 ou superior, o CI usa 3.14; PostgreSQL 14 ou superior):
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+createdb revisa
+psql -d revisa -f database/schema.sql -f database/catalogo.sql
+cp .env.example .env            # preencha DATABASE_URL e JWT_SECRET
+uvicorn api.main:app --reload   # http://127.0.0.1:8000/docs
+```
+
+Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(32))"`. O `.env` está no `.gitignore`; nenhuma senha ou chave fica no código.
+
+**Testes** (precisam de um banco chamado `bdrevisa_teste`; o `conftest.py` recusa qualquer outro nome):
+
+```bash
+pip install -r requirements_dev.txt
+createdb bdrevisa_teste
+psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
+pytest --cov                    # 645 testes; pytest -m "not lento" pula os mais demorados
+```
+
+Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
+
+## O que aprendi
+
+- **Teste de concorrência acha o que teste comum não acha.** O limite de login e a aprovação de orçamento passavam em todos os testes sequenciais; só a rajada simultânea mostrou a corrida (TOCTOU). A correção foi no banco e na trava, não no código da rota.
+- **Posse de dados precisa estar na consulta, não depois dela.** Buscar o registro e só então comparar o dono abre caminho para IDOR aninhado; o dono entra no `WHERE`, e a consulta seguinte usa o objeto já validado, nunca o id da URL.
+- **Entrada estranha derruba API.** O fuzzing com Schemathesis achou 500 com byte nulo; a mesma classe de erro apareceu com `Infinity` e ids gigantes. Hoje toda entrada inválida vira 422.
+- **Ferramenta de segurança também precisa ser testada.** As regras padrão do gitleaks não pegavam URL de banco com senha; foi preciso uma regra própria, conferida com um commit de teste.
+- **Mutação mede o teste.** Teste verde não prova que a defesa está protegida; por isso toda defesa nova é quebrada de propósito para confirmar que algum teste cai.
+
+## Próximos passos
+
+- Upload do orçamento (foto ou PDF) e extração automática dos itens por IA (planejada; hoje os itens são lançados à mão).
+- Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
+- Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
+- Revogação de token (logout) e refresh token.
+- Paginação nas listagens e rotas para alterar e apagar orçamentos.
+
+Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
+
+---
+
+# Documentação técnica
 
 ## O problema
 
@@ -14,7 +123,7 @@ Quem não entende de mecânica não tem como saber se um orçamento está caro, 
 
 - Cadastro de veículos e histórico de manutenções
 - Registro de orçamentos, com itens separados em peça e mão de obra
-- Extração automática dos itens a partir de foto ou PDF do orçamento
+- Extração automática dos itens a partir de foto ou PDF do orçamento, por IA (planejada; ainda não existe)
 - Comparação do preço de cada item com o que outros usuários pagaram no mesmo carro
 - Orçamento aprovado vira registro de manutenção
 - Alertas automáticos na análise do orçamento:
@@ -85,8 +194,6 @@ Os arquivos devem ser executados nessa ordem. Também é possível abri-los em u
 O `queries.sql` traz as consultas usadas para validar o modelo, cada uma com o resultado esperado em comentário.
 
 ## Como rodar a API
-
-> Em construção: cadastro, login, CRUD de veículos, orçamentos, itens, aprovação de orçamento e os alertas (itens, preço de referência e troca recente) estão prontos; as manutenções ainda serão criadas.
 
 Pré-requisitos: Python 3.11 ou superior (o CI usa o 3.14) e o banco criado conforme a seção anterior.
 
@@ -197,6 +304,8 @@ A API está publicada no plano gratuito do [Render](https://render.com) (o cont�
 ### Catálogo público e CORS
 
 `GET /categorias` é a única rota de dados sem token: devolve o catálogo compartilhado de categorias (`id`, `nome`, `grupo`, `intervalo_km`, `intervalo_meses`), sem dono, para um aplicativo mostrar o que cada item é e quando costuma ser trocado. Os preços de referência **não** são expostos. O `response_model` é a lista branca.
+
+`GET /` também é pública e devolve só o nome e a versão da API (`{"nome": "Revisa API", "versao": "0.1.0"}`), os mesmos do título do `/docs`, para conferir se o serviço está no ar. Não lê o banco.
 
 O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem credenciais e **sem o cabeçalho `Authorization`**, e expõe o `Retry-After` do 429. Um aplicativo no navegador consegue ler o catálogo, cadastrar e entrar, mas nenhum site consegue chamar as rotas com token (o pedido de verificação do navegador recebe 400), nem usar `PATCH`, `PUT` ou `DELETE`. Aplicativos nativos não passam por CORS.
 
@@ -798,6 +907,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_seed.py` | dados do `seed.sql`: dono do veículo 1, orçamento 3 = `2146.00` e a manutenção do veículo 1 |
 | `test_fuzz.py` | fuzzing gerado pelo Schemathesis a partir do `/openapi.json` (nenhum 500, resposta dentro do schema) e o byte nulo em todo campo de texto |
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
+| `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json` |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
@@ -825,7 +935,7 @@ psql -d bdrevisa_teste -f database/seed.sql
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check` e `ruff format --check` |
-| `test` | sobe um PostgreSQL 16 limpo como serviço, carrega `schema.sql` + `seed.sql`, gera um `JWT_SECRET` descartável (`openssl rand -hex 32`) e roda `pytest` (fuzzing incluído) com relatório de cobertura |
+| `test` | sobe um PostgreSQL 16 limpo como serviço, carrega `schema.sql` + `seed.sql`, gera um `JWT_SECRET` descartável (`openssl rand -hex 32`) e roda `pytest` (fuzzing incluído) com relatório de cobertura; falha se a cobertura da `api/` ficar abaixo de 95% (`--cov-fail-under=95` no `ci.yml`) |
 | `seguranca` | `pip-audit` nas dependências fixadas e gitleaks em **todo o histórico** do Git (`fetch-depth: 0`) |
 | `imagem` | monta a imagem Docker, confere que ela não roda como root e varre com o trivy (falha em vulnerabilidade `CRITICAL` ou `HIGH` que já tem correção) |
 
@@ -1147,7 +1257,8 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] API: orçamentos e itens, com dono pelo veículo e total calculado
 - [x] API: aprovar ou recusar orçamento
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
-- [ ] Upload do orçamento e extração automática dos itens
+- [ ] Upload do orçamento e extração automática dos itens por IA (planejada)
+- [x] Rota `/` de status (nome e versão da API)
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)
 - [x] Motor de alertas: troca recente e preço acima da referência
 - [x] Comparador: preço de cada item contra a mediana da comunidade e a faixa de mercado
@@ -1159,3 +1270,5 @@ alembic.ini          configuração do Alembic (sem senha)
 ## Autor
 
 Wellington Strehle — projeto pessoal de estudo e portfólio.
+
+© 2026 Wellington Strehle. Todos os direitos reservados. O código está público para avaliação do portfólio; copiar, redistribuir ou usar comercialmente depende de autorização do autor.

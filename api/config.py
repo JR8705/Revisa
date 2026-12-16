@@ -3,6 +3,8 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv()
+NOME_API = "Revisa API"
+VERSAO_API = "0.1.0"
 JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITMO = "HS256"
 JWT_EXPIRA_EM_MINUTOS = 30
