@@ -9,7 +9,7 @@ from api.enums import FontePrecoEnum
 from api.models import PrecoReferencia
 from apoio import (
     APROVAR,
-    ID_OFICINA,
+    OFICINA_VALIDA,
     RECUSAR,
     TOKENS_FORJADOS,
     cabecalho,
@@ -37,8 +37,21 @@ def resumo(resposta):
     return [(a["tipo"], a["severidade"], a["id_item"]) for a in resposta.json()]
 
 
+def oficina_de(client, headers):
+    oficinas = client.get("/oficinas", headers=headers).json()
+    if oficinas:
+        return oficinas[0]["id"]
+    r = client.post("/oficinas", json=OFICINA_VALIDA, headers=headers)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
 def orcamento_em(client, headers, id_veiculo, data, km, itens, decisao=None):
-    corpo = {"id_oficina": ID_OFICINA, "data_emissao": data, "km": km}
+    corpo = {
+        "id_oficina": oficina_de(client, headers),
+        "data_emissao": data,
+        "km": km,
+    }
     r = client.post(f"/veiculos/{id_veiculo}/orcamentos", json=corpo, headers=headers)
     assert r.status_code == 201, r.text
     id_orcamento = r.json()["id"]

@@ -24,19 +24,20 @@ from api.models import (  # noqa: E402
     CategoriaItem,
     ItemOrcamento,
     Manutencao,
+    Oficina,
     Orcamento,
     Usuario,
     Veiculo,
 )
 from api.seguranca import gerar_hash  # noqa: E402
-from apoio import ID_OFICINA, SENHA, VEICULO_VALIDO  # noqa: E402
+from apoio import OFICINA_VALIDA, SENHA, VEICULO_VALIDO  # noqa: E402
 
 
 def contar_linhas():
     with Session(engine) as s:
         return {
             t.__tablename__: s.scalar(select(func.count()).select_from(t))
-            for t in (Usuario, Veiculo, Orcamento, ItemOrcamento, Manutencao)
+            for t in (Usuario, Veiculo, Oficina, Orcamento, ItemOrcamento, Manutencao)
         }
 
 
@@ -73,6 +74,8 @@ class Fabrica:
         self.client = client
         self.id_categoria = id_categoria
         self.emails = []
+        self.oficinas = {}
+        self.ids_oficinas = []
 
     def usuario(self):
         email = f"pytest_{uuid.uuid4().hex[:10]}@teste.com"
@@ -91,9 +94,26 @@ class Fabrica:
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
+    def criar_oficina(self, headers, corpo):
+        r = self.client.post("/oficinas", json=corpo, headers=headers)
+        if r.status_code == 201:
+            self.ids_oficinas.append(r.json()["id"])
+        return r
+
+    def oficina(self, headers, **mudancas):
+        r = self.criar_oficina(headers, {**OFICINA_VALIDA, **mudancas})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    def oficina_de(self, headers):
+        chave = headers["Authorization"]
+        if chave not in self.oficinas:
+            self.oficinas[chave] = self.oficina(headers)
+        return self.oficinas[chave]
+
     def orcamento(self, headers, id_veiculo, com_item=True, **mudancas):
         corpo = {
-            "id_oficina": ID_OFICINA,
+            "id_oficina": self.oficina_de(headers),
             "data_emissao": date.today().isoformat(),
             "km": 31000,
             **mudancas,
@@ -136,6 +156,11 @@ class Fabrica:
             )
             s.execute(delete(Orcamento).where(Orcamento.id.in_(orcamentos)))
             s.execute(delete(Veiculo).where(Veiculo.id.in_(veiculos)))
+            s.execute(
+                delete(Oficina).where(
+                    Oficina.id_usuario.in_(usuarios) | Oficina.id.in_(self.ids_oficinas)
+                )
+            )
             s.execute(delete(Usuario).where(Usuario.email.in_(self.emails)))
             s.commit()
 

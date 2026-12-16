@@ -53,14 +53,18 @@ from api.schemas import (
     AlertaResposta,
     CategoriaResposta,
     ComparacaoItemResposta,
+    ErroResposta,
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
     LoginEntrada,
     ManutencaoCriar,
     ManutencaoResposta,
+    OficinaCriar,
+    OficinaResposta,
     OrcamentoCriar,
     OrcamentoDetalheResposta,
     OrcamentoResposta,
+    OrcamentoResumoResposta,
     OrcamentoStatusAtualizar,
     StatusResposta,
     Texto,
@@ -78,6 +82,19 @@ MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
 COM_ACENTO = "áàâãäåéèêëíìîïóòôõöúùûüçñý"
 SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucny"
+DESCRICOES_ERRO = {
+    401: "Token ausente, inválido ou expirado.",
+    404: "Não encontrado ou de outro usuário.",
+    409: "Conflito com o estado atual.",
+}
+
+
+def erros(*codigos):
+    return {
+        codigo: {"model": ErroResposta, "description": DESCRICOES_ERRO[codigo]}
+        for codigo in codigos
+    }
+
 
 app = FastAPI(title=NOME_API, version=VERSAO_API)
 app.add_exception_handler(RequestValidationError, validacao_sem_input)
@@ -160,7 +177,20 @@ def usuario_atual(
 IdUsuario = Annotated[int, Depends(usuario_atual)]
 
 
-@app.get("/veiculos/{id_veiculo}", response_model=VeiculoResposta)
+@app.get("/veiculos", response_model=list[VeiculoResposta], responses=erros(401))
+def get_veiculos(id_usuario_validado: IdUsuario):
+
+    with Session(engine) as session:
+        return session.scalars(
+            select(Veiculo)
+            .where(Veiculo.id_usuario == id_usuario_validado)
+            .order_by(Veiculo.id)
+        ).all()
+
+
+@app.get(
+    "/veiculos/{id_veiculo}", response_model=VeiculoResposta, responses=erros(401, 404)
+)
 def get_id_veiculo(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
 
     with Session(engine) as session:
@@ -177,7 +207,11 @@ def get_id_veiculo(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
             raise HTTPException(status_code=404, detail="Veículo não encontrado.")
 
 
-@app.get("/veiculos/placa/{veiculo_placa}", response_model=list[VeiculoResposta])
+@app.get(
+    "/veiculos/placa/{veiculo_placa}",
+    response_model=list[VeiculoResposta],
+    responses=erros(401, 404),
+)
 def get_veiculo_placa(
     veiculo_placa: Annotated[Texto, Path(max_length=10)], id_usuario_validado: IdUsuario
 ):
@@ -198,7 +232,9 @@ def get_veiculo_placa(
             raise HTTPException(status_code=404, detail="Veículo não encontrado.")
 
 
-@app.post("/veiculos", response_model=VeiculoResposta, status_code=201)
+@app.post(
+    "/veiculos", response_model=VeiculoResposta, status_code=201, responses=erros(401)
+)
 def veiculo_criar(dados_veiculo: VeiculoCriar, id_usuario_validado: IdUsuario):
 
     with Session(engine) as session:
@@ -222,7 +258,9 @@ def veiculo_criar(dados_veiculo: VeiculoCriar, id_usuario_validado: IdUsuario):
         return veiculo_novo
 
 
-@app.patch("/veiculos/{id_veiculo}", response_model=VeiculoResposta)
+@app.patch(
+    "/veiculos/{id_veiculo}", response_model=VeiculoResposta, responses=erros(401, 404)
+)
 def veiculo_alterar(
     id_veiculo: IdCaminho,
     dados_veiculo: VeiculoAtualizar,
@@ -274,7 +312,7 @@ def veiculo_alterar(
         return veiculo_existente
 
 
-@app.delete("/veiculos/{id_veiculo}", status_code=204)
+@app.delete("/veiculos/{id_veiculo}", status_code=204, responses=erros(401, 404, 409))
 def veiculo_delete(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
 
     with Session(engine) as session:
@@ -301,7 +339,9 @@ def veiculo_delete(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
             ) from None
 
 
-@app.post("/usuarios", response_model=UsuarioResposta, status_code=201)
+@app.post(
+    "/usuarios", response_model=UsuarioResposta, status_code=201, responses=erros(409)
+)
 def usuario_criar(dados_usuario: UsuarioCriar, request: Request):
 
     chave_ip = ("cadastro-ip", ip_do_cliente(request))
@@ -334,7 +374,14 @@ def usuario_criar(dados_usuario: UsuarioCriar, request: Request):
         return usuario_novo
 
 
-@app.post("/login", response_model=TokenResposta, status_code=200)
+@app.post(
+    "/login",
+    response_model=TokenResposta,
+    status_code=200,
+    responses={
+        401: {"model": ErroResposta, "description": "E-mail ou senha incorretos."}
+    },
+)
 def usuario_login(dados_usuario: LoginEntrada, request: Request):
 
     email = dados_usuario.email.strip().lower()
@@ -368,10 +415,59 @@ def usuario_login(dados_usuario: LoginEntrada, request: Request):
     return {"access_token": criar_token(usuario.id), "token_type": "bearer"}
 
 
+@app.get("/usuarios/me", response_model=UsuarioResposta, responses=erros(401))
+def get_usuario_me(id_usuario_validado: IdUsuario):
+
+    with Session(engine) as session:
+        usuario = session.get(Usuario, id_usuario_validado)
+
+        if usuario is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Token inválido.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        return usuario
+
+
+@app.post(
+    "/oficinas", response_model=OficinaResposta, status_code=201, responses=erros(401)
+)
+def oficina_criar(dados_oficina: OficinaCriar, id_usuario_validado: IdUsuario):
+
+    with Session(engine) as session:
+        oficina = Oficina(**dados_oficina.model_dump(), id_usuario=id_usuario_validado)
+
+        session.add(oficina)
+        try:
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("POST /oficinas", e)
+            raise erro_422("Dados recusados pelo banco.") from None
+
+        session.refresh(oficina)
+        return oficina
+
+
+@app.get("/oficinas", response_model=list[OficinaResposta], responses=erros(401))
+def get_oficinas(id_usuario_validado: IdUsuario):
+
+    with Session(engine) as session:
+        return session.scalars(
+            select(Oficina)
+            .where(Oficina.id_usuario == id_usuario_validado)
+            .order_by(Oficina.nome.collate("und-x-icu"), Oficina.id)
+        ).all()
+
+
 @app.post(
     "/veiculos/{id_veiculo}/orcamentos",
     response_model=OrcamentoResposta,
     status_code=201,
+    responses=erros(401, 404),
 )
 def orcamento_criar(
     dados_orcamento: OrcamentoCriar, id_veiculo: IdCaminho, id_usuario: IdUsuario
@@ -389,11 +485,16 @@ def orcamento_criar(
         if not veiculo:
             raise HTTPException(status_code=404, detail="Veículo não encontrado.")
 
-        check_oficina = session.get(Oficina, dados["id_oficina"])
-        if check_oficina is None:
+        oficina = session.scalars(
+            select(Oficina).where(
+                Oficina.id == dados.pop("id_oficina"), Oficina.id_usuario == id_usuario
+            )
+        ).first()
+
+        if oficina is None:
             raise erro_422("Oficina inválida.", "id_oficina")
 
-        orcamento = Orcamento(id_veiculo=veiculo.id, **dados)
+        orcamento = Orcamento(id_veiculo=veiculo.id, id_oficina=oficina.id, **dados)
 
         session.add(orcamento)
 
@@ -462,8 +563,48 @@ def montar_itens(session: Session, orcamento: Orcamento) -> list[dict]:
 
 
 @app.get(
+    "/veiculos/{id_veiculo}/orcamentos",
+    response_model=list[OrcamentoResumoResposta],
+    responses=erros(401, 404),
+)
+def get_orcamentos(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
+
+    with Session(engine) as session:
+        veiculo = session.scalars(
+            select(Veiculo).where(
+                Veiculo.id == id_veiculo, Veiculo.id_usuario == id_usuario_validado
+            )
+        ).first()
+
+        if not veiculo:
+            raise HTTPException(status_code=404, detail="Veículo não encontrado.")
+
+        linhas = session.execute(
+            select(Orcamento, ItemOrcamento.quantidade, ItemOrcamento.valor_unitario)
+            .outerjoin(ItemOrcamento, ItemOrcamento.id_orcamento == Orcamento.id)
+            .where(Orcamento.id_veiculo == veiculo.id)
+            .order_by(Orcamento.data_emissao.desc(), Orcamento.id.desc())
+        ).all()
+
+        resumo = {}
+        for orcamento, quantidade, valor_unitario in linhas:
+            _, subtotais = resumo.setdefault(orcamento.id, (orcamento, []))
+            if quantidade is not None:
+                subtotais.append(calcular_subtotal(quantidade, valor_unitario))
+
+        return [
+            {
+                **OrcamentoResposta.model_validate(orcamento).model_dump(),
+                "total": calcular_total(subtotais),
+            }
+            for orcamento, subtotais in resumo.values()
+        ]
+
+
+@app.get(
     "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}",
     response_model=OrcamentoDetalheResposta,
+    responses=erros(401, 404),
 )
 def get_orcamento_id(
     id_veiculo: IdCaminho, id_orcamento: IdCaminho, id_usuario: IdUsuario
@@ -494,6 +635,7 @@ def get_orcamento_id(
     "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens",
     response_model=ItemOrcamentoResposta,
     status_code=201,
+    responses=erros(401, 404, 409),
 )
 def item_criar(
     id_veiculo: IdCaminho,
@@ -535,7 +677,9 @@ def item_criar(
 
 
 @app.patch(
-    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}", response_model=OrcamentoResposta
+    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}",
+    response_model=OrcamentoResposta,
+    responses=erros(401, 404, 409),
 )
 def status_alterar(
     id_veiculo: IdCaminho,
@@ -579,6 +723,7 @@ def status_alterar(
 @app.get(
     "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/alertas",
     response_model=list[AlertaResposta],
+    responses=erros(401, 404),
 )
 def get_alertas(
     id_veiculo: IdCaminho,
@@ -643,6 +788,7 @@ def chave_texto(texto):
 @app.get(
     "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/comparacao",
     response_model=list[ComparacaoItemResposta],
+    responses=erros(401, 404),
 )
 def get_comparacao(
     id_veiculo: IdCaminho,
@@ -720,6 +866,7 @@ def get_comparacao(
     "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/manutencao",
     response_model=ManutencaoResposta,
     status_code=201,
+    responses=erros(401, 404, 409),
 )
 def manutencao_criar(
     id_veiculo: IdCaminho,
@@ -781,6 +928,7 @@ def manutencao_criar(
 @app.get(
     "/veiculos/{id_veiculo}/manutencoes",
     response_model=list[ManutencaoResposta],
+    responses=erros(401, 404),
 )
 def get_manutencoes(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
 
