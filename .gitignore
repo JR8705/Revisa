@@ -225,3 +225,6 @@ exercicios/seed_senhas.py
 
 # Prompt de configuracao do Claude Code (uso local)
 PROMPT_CLAUDE_MD.md
+
+# Notas de trabalho locais (status do projeto)
+claude/
