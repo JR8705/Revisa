@@ -32,12 +32,23 @@ INSERT INTO veiculos (id, id_usuario, marca, modelo, motor, combustivel, cilindr
 
 -- DADOS: OFICINAS
 
-INSERT INTO oficinas (id, nome, cidade, telefone) VALUES
-(1, 'Auto Center Primavera',     'Campinas',  '(19) 3201-1001'),
-(2, 'Mecânica Boa Viagem',       'Campinas',  '(19) 99811-2002'),
-(3, 'Oficina Express Car',       'Campinas',  '(19) 3302-3003'),
-(4, 'Concessionária Rede Norte', 'Campinas',  '(19) 3403-4004'),
-(5, 'Garagem do Paulo',          'Sumaré',    '(19) 99722-5005');
+-- Oficina é privada: cada usuário tem as próprias cópias (o orçamento só usa oficina do dono do veículo)
+INSERT INTO oficinas (id, id_usuario, nome, cidade, telefone) VALUES
+(1,  1, 'Auto Center Primavera',     'Campinas', '(19) 3201-1001'),
+(2,  1, 'Mecânica Boa Viagem',       'Campinas', '(19) 99811-2002'),
+(3,  1, 'Oficina Express Car',       'Campinas', '(19) 3302-3003'),
+(4,  1, 'Concessionária Rede Norte', 'Campinas', '(19) 3403-4004'),
+(5,  1, 'Garagem do Paulo',          'Sumaré',   '(19) 99722-5005'),
+(6,  2, 'Auto Center Primavera',     'Campinas', '(19) 3201-1001'),
+(7,  2, 'Mecânica Boa Viagem',       'Campinas', '(19) 99811-2002'),
+(8,  2, 'Oficina Express Car',       'Campinas', '(19) 3302-3003'),
+(9,  2, 'Concessionária Rede Norte', 'Campinas', '(19) 3403-4004'),
+(10, 2, 'Garagem do Paulo',          'Sumaré',   '(19) 99722-5005'),
+(11, 3, 'Auto Center Primavera',     'Campinas', '(19) 3201-1001'),
+(12, 3, 'Mecânica Boa Viagem',       'Campinas', '(19) 99811-2002'),
+(13, 3, 'Oficina Express Car',       'Campinas', '(19) 3302-3003'),
+(14, 3, 'Concessionária Rede Norte', 'Campinas', '(19) 3403-4004'),
+(15, 3, 'Garagem do Paulo',          'Sumaré',   '(19) 99722-5005');
 
 -- DADOS: CATEGORIAS
 
@@ -131,17 +142,17 @@ INSERT INTO orcamentos (id, id_veiculo, id_oficina, data_emissao, km, status, ar
 (5,  2, 5, '2026-06-01',  37200, 'RECUSADO', 'uploads/2026/orc_0005.jpg', 'Troca de óleo 0W20, filtro de óleo, mão de obra.'),
 (14, 2, 4, '2026-09-10',  40500, 'APROVADO', 'uploads/2026/orc_0014.pdf', 'Teste de carga indicou bateria no fim da vida útil. Substituição.'),
 -- HB20: freios e suspensão
-(6,  3, 1, '2026-02-10',  62000, 'APROVADO', 'uploads/2026/orc_0006.jpg', 'Pastilhas, discos dianteiros, fluido DOT4, mão de obra.'),
-(7,  3, 2, '2026-08-22',  67500, 'APROVADO', 'uploads/2026/orc_0007.jpg', 'Amortecedores dianteiros, bieletas, alinhamento, mão de obra.'),
+(6,  3, 6, '2026-02-10',  62000, 'APROVADO', 'uploads/2026/orc_0006.jpg', 'Pastilhas, discos dianteiros, fluido DOT4, mão de obra.'),
+(7,  3, 7, '2026-08-22',  67500, 'APROVADO', 'uploads/2026/orc_0007.jpg', 'Amortecedores dianteiros, bieletas, alinhamento, mão de obra.'),
 -- Strada: 2 orçamentos concorrentes de embreagem
-(8,  4, 3, '2026-07-14',  72000, 'PENDENTE', 'uploads/2026/orc_0008.jpg', 'Kit embreagem, óleo de câmbio, estopa/graxa, mão de obra.'),
-(9,  4, 5, '2026-07-18',  72100, 'PENDENTE', 'uploads/2026/orc_0009.jpg', 'Kit embreagem, óleo de câmbio, mão de obra.'),
+(8,  4, 8, '2026-07-14',  72000, 'PENDENTE', 'uploads/2026/orc_0008.jpg', 'Kit embreagem, óleo de câmbio, estopa/graxa, mão de obra.'),
+(9,  4, 10, '2026-07-18',  72100, 'PENDENTE', 'uploads/2026/orc_0009.jpg', 'Kit embreagem, óleo de câmbio, mão de obra.'),
 -- Corolla: revisão de 100 mil e orçamento manual
-(10, 5, 4, '2026-03-03', 100000, 'APROVADO', 'uploads/2026/orc_0010.pdf', 'Revisão 100 mil km: óleo, filtros, velas iridium, fluidos.'),
-(11, 5, 1, '2026-09-28', 104800, 'PENDENTE', NULL, NULL),
+(10, 5, 14, '2026-03-03', 100000, 'APROVADO', 'uploads/2026/orc_0010.pdf', 'Revisão 100 mil km: óleo, filtros, velas iridium, fluidos.'),
+(11, 5, 11, '2026-09-28', 104800, 'PENDENTE', NULL, NULL),
 -- Compass diesel: revisão e bicos
-(12, 6, 4, '2026-05-12',  80000, 'APROVADO', 'uploads/2026/orc_0012.pdf', 'Revisão diesel: óleo 5W30, filtros de óleo, combustível, ar e cabine.'),
-(13, 6, 2, '2026-09-30',  87900, 'PENDENTE', 'uploads/2026/orc_0013.jpg', 'Bicos injetores diesel (4), diagnóstico, mão de obra.');
+(12, 6, 14, '2026-05-12',  80000, 'APROVADO', 'uploads/2026/orc_0012.pdf', 'Revisão diesel: óleo 5W30, filtros de óleo, combustível, ar e cabine.'),
+(13, 6, 12, '2026-09-30',  87900, 'PENDENTE', 'uploads/2026/orc_0013.jpg', 'Bicos injetores diesel (4), diagnóstico, mão de obra.');
 
 -- DADOS: ITENS
 
