@@ -71,6 +71,7 @@ class Oficina(Base):
     __tablename__ = "oficinas"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    id_usuario: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
     nome: Mapped[str] = mapped_column(String(120))
     cidade: Mapped[str | None] = mapped_column(String(80))
     telefone: Mapped[str | None] = mapped_column(String(20))

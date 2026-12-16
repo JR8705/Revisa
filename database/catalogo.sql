@@ -1,17 +1,11 @@
--- Revisa — catálogo do banco de produção: oficinas, categorias e preços de referência.
+-- Revisa — catálogo do banco de produção: categorias e preços de referência.
 -- Rodar uma vez, depois do schema.sql, em um banco vazio. Não apaga nada e não cria
--- usuários, veículos nem orçamentos (esses são dados de teste e ficam só no seed.sql).
+-- usuários, oficinas, veículos nem orçamentos (oficina tem dono e é cadastrada por ele;
+-- os dados de teste ficam só no seed.sql).
 -- As linhas abaixo são cópia das do seed.sql; o tests/test_catalogo.py confere que continuam iguais.
--- As oficinas são fictícias (demonstração) e as faixas de preço 1 a 10 são de teste.
+-- As faixas de preço 1 a 10 são de teste.
 
 BEGIN;
-
-INSERT INTO oficinas (id, nome, cidade, telefone) VALUES
-(1, 'Auto Center Primavera',     'Campinas',  '(19) 3201-1001'),
-(2, 'Mecânica Boa Viagem',       'Campinas',  '(19) 99811-2002'),
-(3, 'Oficina Express Car',       'Campinas',  '(19) 3302-3003'),
-(4, 'Concessionária Rede Norte', 'Campinas',  '(19) 3403-4004'),
-(5, 'Garagem do Paulo',          'Sumaré',    '(19) 99722-5005');
 
 INSERT INTO categorias_item (id, nome, grupo, intervalo_km, intervalo_meses) VALUES
 (1,  'Óleo do motor semissintético', 'FLUIDOS',     10000, 12),
@@ -82,8 +76,6 @@ INSERT INTO precos_referencia (id, id_categoria, descricao, valor_min, valor_max
 (24, 22, 'Bieleta (unidade)',                             35.00,  170.00, 'MANUAL'), -- Nakata Onix R$ 37,92 Magalu; Cofap Corolla R$ 107,86 Magalu
 (25, 23, 'Pivô de suspensão (unidade)',                   40.00,  240.00, 'MANUAL'), -- Nakata Strada R$ 42,30 Magalu; Nakata Gol R$ 158,90 Magalu
 (26, 26, 'Lâmpada halógena de farol (unidade)',           15.00,   70.00, 'MANUAL'); -- Philips H4 R$ 18,88 Magalu; Philips H4 Premium R$ 45,60 Magalu
-
-SELECT setval(pg_get_serial_sequence('oficinas',          'id'), (SELECT MAX(id) FROM oficinas));
 
 SELECT setval(pg_get_serial_sequence('categorias_item',   'id'), (SELECT MAX(id) FROM categorias_item));
 

@@ -6,7 +6,13 @@ from sqlalchemy.orm import Session
 
 from api.database import engine
 from api.models import Veiculo
-from apoio import VEICULO_VALIDO, id_do_token
+from apoio import (
+    TOKENS_FORJADOS,
+    VEICULO_VALIDO,
+    cabecalho,
+    id_do_token,
+    tokens_forjados,
+)
 
 CAMPOS_PROIBIDOS = {"placa", "id_usuario", "criado_em"}
 MSG_ELETRICO = "Veículo elétrico não tem cilindrada."
@@ -203,3 +209,27 @@ def test_cilindrada_opcional_na_combustao(client, dois):
 
 def test_criar_sem_token_401(client):
     assert client.post("/veiculos", json=VEICULO_VALIDO).status_code == 401
+
+
+def test_listar_so_os_do_dono_em_ordem_de_cadastro(client, fabrica, dois):
+    a, b = dois
+    ids_a = [fabrica.veiculo(a), fabrica.veiculo(a, marca="Honda")]
+    id_b = fabrica.veiculo(b)
+    r = client.get("/veiculos", headers=a)
+    assert r.status_code == 200
+    assert [v["id"] for v in r.json()] == ids_a
+    assert not set(r.json()[0]) & CAMPOS_PROIBIDOS
+    assert [v["id"] for v in client.get("/veiculos", headers=b).json()] == [id_b]
+
+
+def test_listar_sem_veiculo_lista_vazia(client, dois):
+    r = client.get("/veiculos", headers=dois[0])
+    assert (r.status_code, r.json()) == (200, [])
+
+
+@pytest.mark.parametrize("nome", TOKENS_FORJADOS)
+def test_listar_com_token_forjado_401(client, fabrica, dois, nome):
+    a = dois[0]
+    fabrica.veiculo(a)
+    r = client.get("/veiculos", headers=cabecalho(tokens_forjados(a)[nome]))
+    assert r.status_code == 401

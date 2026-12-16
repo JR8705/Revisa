@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from api.config import JWT_ALGORITMO, JWT_SECRET
 from api.database import engine
+from api.main import app, usuario_atual
 from api.models import Usuario
 from api.seguranca import criar_token, ler_token
 from apoio import (
@@ -158,3 +159,25 @@ def test_token_de_usuario_apagado(client, fabrica):
     headers = fabrica.usuario()
     apagar_usuario(headers)
     assert client.get("/veiculos/1", headers=headers).status_code == 401
+
+
+def test_usuarios_me_devolve_o_dono_do_token(client, conta):
+    email, headers = conta
+    r = client.get("/usuarios/me", headers=headers)
+    assert r.status_code == 200
+    assert r.json() == {"id": id_do_token(headers), "nome": "Teste", "email": email}
+
+
+@pytest.mark.parametrize("nome", TOKENS_FORJADOS)
+def test_usuarios_me_com_token_forjado_401(client, conta, nome):
+    valor = tokens_forjados(conta[1])[nome]
+    assert client.get("/usuarios/me", headers=cabecalho(valor)).status_code == 401
+
+
+def test_usuarios_me_de_usuario_apagado_depois_do_token(client, conta):
+    app.dependency_overrides[usuario_atual] = lambda: 2147483647
+    try:
+        r = client.get("/usuarios/me", headers=conta[1])
+    finally:
+        app.dependency_overrides.clear()
+    assert (r.status_code, r.json()) == (401, {"detail": "Token inválido."})

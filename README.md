@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 645 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 740 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -56,7 +56,7 @@ flowchart LR
 2. `POST /usuarios`: crie sua conta.
 3. `POST /login`: copie o `access_token` da resposta.
 4. Clique em **Authorize**, cole só o token (sem a palavra `Bearer`) e confirme.
-5. `POST /veiculos` → `POST /veiculos/{id_veiculo}/orcamentos` (use `"id_oficina": 1`, uma oficina fictícia do catálogo) → `POST .../itens` (os ids de categoria vêm de `GET /categorias`) → `GET .../alertas`. Experimente lançar o mesmo item duas vezes ou mão de obra alta.
+5. `POST /oficinas`: crie a sua oficina primeiro (só o `nome` é obrigatório); cada usuário tem as próprias oficinas. Depois `POST /veiculos` → `POST /veiculos/{id_veiculo}/orcamentos` (use o `id` da sua oficina) → `POST .../itens` (os ids de categoria vêm de `GET /categorias`) → `GET .../alertas`. Experimente lançar o mesmo item duas vezes ou mão de obra alta. `GET /veiculos`, `GET /veiculos/{id_veiculo}/orcamentos` e `GET /oficinas` listam o que é seu; `GET /usuarios/me` mostra a sua conta.
 6. Para ver o isolamento: crie uma segunda conta, faça login com ela e tente ler o veículo da primeira. A resposta é 404.
 
 ## Como rodar localmente
@@ -88,7 +88,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 645 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 740 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -107,7 +107,7 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
 - Revogação de token (logout) e refresh token.
-- Paginação nas listagens e rotas para alterar e apagar orçamentos.
+- Paginação nas listagens e rotas para alterar e apagar orçamentos e oficinas.
 
 Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
 
@@ -148,7 +148,7 @@ Já funcionam: `MAO_OBRA_ALTA`, `ITEM_DUPLICADO`, `VALOR_ZERADO`, `PRECO_ACIMA_M
 |---|---|
 | `usuarios` | Donos dos veículos |
 | `veiculos` | Veículos de cada usuário |
-| `oficinas` | Oficinas que emitem os orçamentos |
+| `oficinas` | Oficinas que emitem os orçamentos; cada usuário cadastra as suas |
 | `orcamentos` | Orçamento de uma oficina para um veículo |
 | `itens_orcamento` | Cada linha do orçamento (peça ou mão de obra) |
 | `categorias_item` | Catálogo que padroniza os itens e guarda os intervalos de troca |
@@ -161,6 +161,7 @@ Já funcionam: `MAO_OBRA_ALTA`, `ITEM_DUPLICADO`, `VALOR_ZERADO`, `PRECO_ACIMA_M
 - **Itens categorizados:** oficinas escrevem o mesmo item de formas diferentes. A tabela `categorias_item` padroniza os itens e permite comparar preços e detectar trocas recentes.
 - **Total não armazenado:** o valor do orçamento é calculado pela soma dos itens, o que evita divergência entre o total e os itens.
 - **Uma manutenção por orçamento:** a chave estrangeira `manutencoes.id_orcamento` é única.
+- **Oficina privada:** cada oficina tem dono (`oficinas.id_usuario`), e o orçamento só aceita oficina do próprio usuário. A coluna aceita vazio só por causa das oficinas antigas, de antes da mudança: sem dono, elas ficam fora da lista e de orçamentos novos.
 - **Quilometragem no orçamento e na manutenção:** registra o km no momento do serviço, base dos alertas de troca recente.
 - **Preço de referência em faixa:** `precos_referencia` guarda mínimo e máximo, com a origem do dado (manual, histórico ou externo).
 - **Motorização padronizada:** em vez de um texto livre como "1.0 Turbo" (que poderia ser escrito "1.0T" ou "1.0 TSI"), o veículo tem `combustivel` (tipo `tipo_combustivel`: FLEX, GASOLINA, ETANOL, DIESEL, ELETRICO, HIBRIDO), `cilindrada` e `turbo`, que permitem comparar veículos e preços. O campo `motor` virou uma descrição complementar opcional. Só o combustível é obrigatório, porque nem todo dono sabe a cilindrada; `turbo` assume `false` quando não informado.
@@ -270,7 +271,7 @@ Decisões da imagem (`Dockerfile`):
 - **Migrações na subida:** o contêiner roda `alembic upgrade head` antes do `uvicorn`. O banco criado pelo `schema.sql` já nasce com a versão registrada, então num banco novo o `upgrade` não tem nada a fazer (ver [Migrações do banco](#migrações-do-banco-alembic)).
 - **Segredos fora da imagem:** `DATABASE_URL` e `JWT_SECRET` chegam por variável de ambiente.
 
-**Banco de produção:** `database/schema.sql` e depois `database/catalogo.sql` (oficinas, categorias e faixas de preço). O `seed.sql` é só para desenvolvimento e testes: ele apaga tudo e cria usuários de exemplo. O `tests/test_catalogo.py` confere que o catálogo continua igual às linhas do seed e que não apaga nada.
+**Banco de produção:** `database/schema.sql` e depois `database/catalogo.sql` (categorias e faixas de preço; oficina tem dono e é cadastrada pelo usuário). O `seed.sql` é só para desenvolvimento e testes: ele apaga tudo e cria usuários de exemplo. O `tests/test_catalogo.py` confere que o catálogo continua igual às linhas do seed, sem dados de teste (oficinas incluídas) e sem nada que apague.
 
 | Variável | O que é |
 |---|---|
@@ -314,7 +315,7 @@ O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem
 As mudanças na estrutura do banco passam a ser feitas por migrações do Alembic, guardadas em `alembic/versions/` e aplicadas em ordem. O banco é criado pelo `schema.sql` e pelo `seed.sql`; a primeira migração (`162a0455a943`, "base: banco existente") está vazia e representa esse ponto de partida. O `schema.sql` já cria a tabela `alembic_version` com a última migração: um banco recém-criado por ele está na estrutura final e o `alembic upgrade head` não executa nada. Antes disso, o banco nascia sem a versão e o `upgrade` tentava refazer as migrações (o `docker compose up` com banco novo não subia a API). Um banco criado por um `schema.sql` mais antigo, sem a tabela, precisa registrar uma vez a versão **em que foi criado**, e não a `head`: o último `schema.sql` sem a tabela corresponde à `8328f58c2cce`. Registrar `head` num banco antigo pularia, sem aviso, as migrações que vieram depois.
 
 ```bash
-alembic current                 # mostra a versão atual: 8328f58c2cce (head)
+alembic current                 # mostra a versão atual: 8cc678661fb5 (head)
 alembic upgrade head            # banco existente: aplica as migrações que faltam
 alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alembic_version; depois, upgrade head
 ```
@@ -325,6 +326,7 @@ alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alemb
 | `33cb4c40f5a3` | Torna `veiculos.ano_modelo` obrigatório (`NOT NULL`); o `downgrade` volta a aceitar vazio |
 | `5e1c7a9d2b40` | Cria a restrição `ck_manutencoes_km` (`km >= 0`) em `manutencoes`, como já existia no orçamento e no veículo; o `downgrade` apaga a restrição |
 | `8328f58c2cce` | Insere as 10 categorias de serviço (ids 31 a 40, grupo `SERVICOS`) e acerta a sequência do id para a próxima categoria não colidir com elas; o `downgrade` apaga essas 10 e é recusado pelo banco se algum item já usar uma delas. Só mexe em dados: o `seed.sql` e o `catalogo.sql` já trazem as mesmas linhas |
+| `8cc678661fb5` | Cria `oficinas.id_usuario` (aceita vazio), com a chave estrangeira `fk_oficinas_id_usuario` para `usuarios` e o índice `ix_oficinas_id_usuario`. Não apaga nem altera linhas: as oficinas que já existiam ficam sem dono. O `downgrade` remove a coluna, o que perde o dono das oficinas criadas depois (as linhas continuam) |
 
 O `schema.sql` é mantido igual ao resultado das migrações: toda migração nova troca também a versão gravada no fim dele, e o `tests/test_migracoes.py` falha se ela for diferente da última migração. Um banco criado do zero já fica na versão mais recente, enquanto um banco existente recebe `upgrade head`. Toda migração é testada antes em uma cópia do banco (`CREATE DATABASE bdrevisa_teste TEMPLATE bdrevisa_pd`), subindo, descendo e subindo de novo.
 
@@ -340,18 +342,25 @@ Com o servidor rodando, a documentação interativa da API fica em `http://127.0
 | `GET /categorias` | não | Lista o catálogo de categorias de itens (id, nome, grupo e intervalos de troca), ordenado por nome (200) |
 | `POST /usuarios` | não | Cadastra um usuário (201); 429 acima de 5 tentativas por hora do mesmo IP |
 | `POST /login` | não | Troca e-mail e senha por um token (200); 429 depois de 5 falhas no mesmo e-mail |
+| `GET /usuarios/me` | **token** | Devolve a conta do usuário logado: `id`, `nome` e `email` (200) |
+| `POST /oficinas` | **token** | Cadastra uma oficina do usuário logado (201) |
+| `GET /oficinas` | **token** | Lista as oficinas do usuário logado em ordem alfabética (200; lista vazia se não houver) |
+| `GET /veiculos` | **token** | Lista os veículos do usuário logado, na ordem de cadastro (200; lista vazia se não houver) |
 | `GET /veiculos/{veiculo_id}` | **token** | Busca um veículo do usuário logado pelo identificador |
 | `GET /veiculos/placa/{veiculo_placa}` | **token** | Busca veículos do usuário logado pela placa (até 10 caracteres; aceita minúsculas e espaços nas pontas) |
 | `POST /veiculos` | **token** | Cadastra um veículo para o usuário logado (201) |
 | `PATCH /veiculos/{veiculo_id}` | **token** | Altera só os campos enviados (200) |
 | `DELETE /veiculos/{veiculo_id}` | **token** | Apaga um veículo (204); 409 se tiver orçamentos |
-| `POST /veiculos/{veiculo_id}/orcamentos` | **token** | Registra um orçamento no veículo do usuário logado; nasce `PENDENTE` (201) |
+| `POST /veiculos/{veiculo_id}/orcamentos` | **token** | Registra um orçamento no veículo do usuário logado, com uma oficina dele; nasce `PENDENTE` (201) |
+| `GET /veiculos/{veiculo_id}/orcamentos` | **token** | Lista os orçamentos do veículo com o total de cada um, do mais recente para o mais antigo (200; lista vazia se não houver) |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Devolve o orçamento com os itens, o subtotal de cada um e o total (200) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/itens` | **token** | Acrescenta um item a um orçamento `PENDENTE` (201); 409 se o orçamento não estiver pendente |
 | `PATCH /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Aprova ou recusa um orçamento `PENDENTE` (200); 409 se já tiver sido decidido ou se for aprovação sem itens |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/alertas` | **token** | Lista os alertas do orçamento, calculados na hora (200; lista vazia se não houver) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/manutencao` | **token** | Registra a manutenção feita a partir de um orçamento `APROVADO` (201); 409 se o orçamento não estiver aprovado ou já tiver manutenção |
 | `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo, da mais recente para a mais antiga (200; lista vazia se não houver) |
+
+Os erros 401, 404 e 409 de cada rota constam no `/openapi.json`, com o corpo `{"detail": "..."}` (schema `ErroResposta`); o 422 já constava.
 
 O token vai no cabeçalho `Authorization: Bearer <token>`. No `/docs`, faça o `POST /login`, copie o `access_token`, clique em **Authorize** e cole só o token (sem a palavra `Bearer`): o Swagger passa a enviá-lo nas rotas protegidas.
 
@@ -548,6 +557,39 @@ Decisões:
 - **Erros do banco:** `IntegrityError` no `commit` gera `rollback` e resposta genérica (422 no cadastro e na alteração, 409 na exclusão). O detalhe vai só para o terminal.
 - **Exclusão bloqueada com vínculos:** a chave estrangeira não tem `ON DELETE`, então o banco impede apagar veículo com orçamentos. Foi mantido assim de propósito para não destruir histórico.
 
+### Oficinas e listagens
+
+Cada usuário cadastra as próprias oficinas; a de um usuário não aparece para outro nem pode ser usada no orçamento dele. Por isso o `catalogo.sql` não traz oficinas.
+
+| Schema | Uso | Regras |
+|---|---|---|
+| `OficinaCriar` | corpo do `POST /oficinas` | `nome` de 2 a 120 caracteres (obrigatório); `cidade` de 2 a 80; `telefone` de 8 a 20, só dígitos, espaço, parênteses, `+` e `-`; espaços nas pontas são aparados; `extra = 'forbid'` |
+| `OficinaResposta` | resposta do `POST` e itens do `GET` | lista branca: `id`, `nome`, `cidade`, `telefone`; sem `id_usuario` e `criado_em` |
+
+Exemplo de `POST /oficinas` (com o cabeçalho `Authorization`):
+
+```json
+{"nome": "Auto Center Primavera", "cidade": "Campinas", "telefone": "(19) 3201-1001"}
+```
+
+Resposta (201):
+
+```json
+{"id": 16, "nome": "Auto Center Primavera", "cidade": "Campinas", "telefone": "(19) 3201-1001"}
+```
+
+| Requisição | Status | Resultado |
+|---|---|---|
+| `POST /oficinas` válido | 201 | oficina gravada com o dono vindo do token |
+| `POST /oficinas` com `id`, `id_usuario` ou `criado_em` | 422 | `extra_forbidden`: o dono não é escolhido pelo cliente |
+| `POST /oficinas` com nome vazio ou só com espaços, telefone com letras, campos acima do tamanho ou byte nulo | 422 | nada é gravado |
+| `GET /oficinas` | 200 | só as oficinas do usuário, em ordem alfabética (`und-x-icu`, `Ábaco` antes de `auto`); usuário sem oficina recebe lista vazia |
+| `GET /veiculos` | 200 | só os veículos do usuário, na ordem de cadastro |
+| `GET /usuarios/me` | 200 | `id`, `nome` e `email` do dono do token; sem hash de senha |
+| qualquer uma delas sem token ou com token forjado | 401 | nada é gravado |
+
+**Oficinas antigas, sem dono.** As oficinas que existiam antes da migração `8cc678661fb5` (as 5 fictícias do antigo catálogo) ficaram com `id_usuario` vazio. Elas não aparecem em nenhuma lista e não servem para orçamento novo (422). Os orçamentos que já apontavam para elas continuam válidos e legíveis.
+
 ### Orçamentos e itens
 
 O orçamento não tem `id_usuario`: o dono vem do veículo (`orçamento → veículo → usuário`). Por isso toda consulta de orçamento junta as duas tabelas e confere o dono **dentro do `WHERE`**, com três condições juntas: o id do orçamento, o id do veículo da URL e o dono do veículo.
@@ -558,23 +600,24 @@ token → id do usuário → o orçamento existe, é do veículo da URL e o veí
 
 | Schema | Uso | Regras |
 |---|---|---|
-| `OrcamentoCriar` | corpo do `POST` de orçamento | `id_oficina` > 0; `data_emissao` não pode ser futura; `km` de 0 a 6.000.000; `extra = 'forbid'` |
+| `OrcamentoCriar` | corpo do `POST` de orçamento | `id_oficina` > 0 (e de uma oficina do próprio usuário, conferido na rota); `data_emissao` não pode ser futura; `km` de 0 a 6.000.000; `extra = 'forbid'` |
 | `ItemOrcamentoCriar` | corpo do `POST` de item | `descricao` de 1 a 255 caracteres (sem espaços nas pontas); `quantidade` > 0; `valor_unitario` ≥ 0; ambos até 10 dígitos com 2 decimais, sem infinito nem `NaN`; `extra = 'forbid'` |
 | `OrcamentoStatusAtualizar` | corpo do `PATCH` de orçamento | só `status`, e só `APROVADO` ou `RECUSADO` (`Literal`); `extra = 'forbid'` |
 | `OrcamentoResposta` | resposta do `POST` e do `PATCH` de orçamento | lista branca: sem `criado_em`, `arquivo_url` e `texto_extraido` |
 | `ItemOrcamentoResposta` | cada item nas respostas | inclui o `subtotal`; sem `id_orcamento` |
-| `OrcamentoDetalheResposta` | resposta do `GET` | o orçamento, mais `itens` e `total` |
+| `OrcamentoDetalheResposta` | resposta do `GET` de um orçamento | o orçamento, mais `itens` e `total` |
+| `OrcamentoResumoResposta` | cada orçamento do `GET` da lista | o orçamento, mais `total` (sem os itens) |
 
-Exemplo de `POST /veiculos/9/orcamentos` (com o cabeçalho `Authorization`):
+Exemplo de `POST /veiculos/9/orcamentos` (com o cabeçalho `Authorization`; a oficina 16 é a criada no exemplo de `POST /oficinas`):
 
 ```json
-{"id_oficina": 1, "data_emissao": "2026-10-20", "km": 31000}
+{"id_oficina": 16, "data_emissao": "2026-10-20", "km": 31000}
 ```
 
 Resposta (201): o status nasce `PENDENTE` e não é escolhido pelo cliente.
 
 ```json
-{"id": 15, "id_veiculo": 9, "id_oficina": 1, "data_emissao": "2026-10-20", "km": 31000, "status": "PENDENTE"}
+{"id": 15, "id_veiculo": 9, "id_oficina": 16, "data_emissao": "2026-10-20", "km": 31000, "status": "PENDENTE"}
 ```
 
 Exemplo de `POST /veiculos/9/orcamentos/15/itens`:
@@ -615,7 +658,10 @@ Respostas observadas:
 | `POST` de orçamento sem token | 401 | `Not authenticated` |
 | `POST` de orçamento em veículo de outro usuário ou inexistente | 404 | `Veículo não encontrado.`, nada é gravado |
 | `POST` de orçamento com `id`, `id_veiculo`, `status` ou `criado_em` | 422 | `extra_forbidden` (mass assignment barrado) |
-| `POST` de orçamento com `id_oficina` inexistente | 422 | `Oficina inválida.` |
+| `POST` de orçamento com `id_oficina` inexistente, de outro usuário ou sem dono | 422 | `Oficina inválida.`, a mesma resposta nos três casos, nada é gravado |
+| `POST` de orçamento em veículo alheio com oficina inválida | 404 | o dono do veículo é conferido antes da oficina |
+| `GET` da lista pelo dono | 200 | orçamentos do veículo com `total`, do mais recente para o mais antigo; sem orçamento, lista vazia |
+| `GET` da lista em veículo de outro usuário ou inexistente | 404 | `Veículo não encontrado.`, a mesma resposta nos dois casos |
 | `POST` de orçamento com `km` negativo ou enorme, data futura ou data inválida | 422 | erro de validação |
 | `GET` do orçamento pelo dono | 200 | orçamento, itens, subtotais e total |
 | `GET` sem token | 401 | `Not authenticated` |
@@ -644,7 +690,8 @@ Decisões:
 - **Total e subtotal calculados pelo servidor:** funções puras em `api/regras.py` (`calcular_subtotal`, `calcular_total`), sem acesso ao banco. O cliente não tem como mandar um total. Os valores usam `Decimal` e saem como texto no JSON (`"2146.00"`).
 - **Arredondamento por item:** cada subtotal é arredondado para 2 casas e o total é a soma deles (padrão `ROUND_HALF_EVEN` do Python; ver limitações).
 - **`km` menor que o do veículo é permitido,** e a data de emissão não pode ser futura (`emissao_valida`).
-- **Oficinas e categorias são um catálogo compartilhado,** sem dono. O cliente só escolhe por id. A existência é conferida antes de gravar (422 limpo), e o `IntegrityError` no `commit` continua como rede de segurança.
+- **Oficina tem dono; categoria é catálogo compartilhado.** A oficina é buscada com o id **e o dono no mesmo `WHERE`**; o id gravado é o da oficina devolvida pela consulta. Oficina de outro usuário, sem dono ou inexistente recebem o mesmo 422, para ninguém descobrir se uma oficina alheia existe. A categoria não tem dono e só é conferida pela existência. Nos dois casos o `IntegrityError` no `commit` continua como rede de segurança.
+- **Lista com total numa consulta só:** o `GET` da lista junta orçamentos e itens numa consulta (`LEFT JOIN`) e soma os subtotais em Python, com as mesmas `calcular_subtotal` e `calcular_total` do detalhe (o `ROUND` do PostgreSQL arredonda diferente). O número de consultas não cresce com o número de orçamentos; o teste conta as consultas.
 - **Limites espelham as colunas:** `descricao` até 255, `quantidade` e `valor_unitario` em `numeric(10,2)`, para o erro do cliente virar 422 e não 500.
 - **Busca do dono em um lugar só:** a junção e as três condições ficam na função `buscar_orcamento_do_usuario`, usada por todas as rotas de orçamento. Corrigir ou mudar a regra num lugar vale para todas, e uma rota nova não tem como esquecer uma das condições.
 
@@ -666,7 +713,7 @@ Exemplo de `PATCH /veiculos/9/orcamentos/15` (com o cabeçalho `Authorization`):
 Resposta (200):
 
 ```json
-{"id": 15, "id_veiculo": 9, "id_oficina": 1, "data_emissao": "2026-10-20", "km": 31000, "status": "APROVADO"}
+{"id": 15, "id_veiculo": 9, "id_oficina": 16, "data_emissao": "2026-10-20", "km": 31000, "status": "APROVADO"}
 ```
 
 Respostas observadas:
@@ -755,7 +802,7 @@ Segurança:
 
 - **O dono continua no `WHERE`** (`buscar_orcamento_do_usuario`): o intruso recebe o mesmo 404 de um orçamento inexistente, sem saber se há alertas.
 - **Consultas internas também filtram:** o `TROCA_RECENTE` lê orçamentos anteriores, e a consulta filtra pelo veículo do orçamento já validado (`orcamento.id_veiculo`, nunca o id da URL). Sem esse filtro, a troca aprovada de outro usuário apareceria como "anterior" e a mensagem do alerta vazaria o km e a época da manutenção alheia (um IDOR por um caminho lateral). Um teste cria a troca no veículo do intruso e confere que o dono não recebe alerta; a mutação que compara com `Veiculo.id` (coluna com coluna, sem filtrar nada) derruba 21 testes.
-- **Tetos não têm dono:** `precos_referencia` é catálogo compartilhado, como oficinas e categorias, e a consulta não filtra por usuário (não é IDOR). O risco futuro é outro: quando o teto vier dos preços lançados pelos usuários (fonte `HISTORICO`), alguém pode lançar preços falsos para mexer nele (envenenamento de dados). Por isso só a fonte `MANUAL` conta hoje.
+- **Tetos não têm dono:** `precos_referencia` é catálogo compartilhado, como as categorias, e a consulta não filtra por usuário (não é IDOR). O risco futuro é outro: quando o teto vier dos preços lançados pelos usuários (fonte `HISTORICO`), alguém pode lançar preços falsos para mexer nele (envenenamento de dados). Por isso só a fonte `MANUAL` conta hoje.
 - **XSS na mensagem:** a mensagem repete a descrição digitada, e na S3 a descrição virá do PDF da oficina. A API devolve JSON e guarda o texto original; quem mostrar a mensagem numa tela precisa escapar o texto na saída (o React faz isso por padrão; o risco é usar `innerHTML` ou `dangerouslySetInnerHTML`), para que um `<script>` gravado na descrição não rode no navegador de quem abre o orçamento (XSS armazenado).
 
 ### Histórico de manutenções
@@ -890,9 +937,10 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | Arquivo | O que cobre |
 |---|---|
 | `test_regras.py`, `test_schemas.py` | funções puras e schemas, sem banco |
-| `test_auth.py` | token, login (mensagem e tempo iguais nos dois erros) e 11 formas de token forjado |
-| `test_veiculos.py` | CRUD, dono dos dados (IDOR), injeção, campos gigantes, valores quebrados, 409 ao apagar veículo com orçamento |
-| `test_orcamentos.py` | criar e consultar orçamento, adicionar item, IDOR aninhado |
+| `test_auth.py` | token, login (mensagem e tempo iguais nos dois erros), 11 formas de token forjado e `GET /usuarios/me` |
+| `test_veiculos.py` | CRUD e listagem, dono dos dados (IDOR), injeção, campos gigantes, valores quebrados, 409 ao apagar veículo com orçamento |
+| `test_orcamentos.py` | criar, listar e consultar orçamento, adicionar item, IDOR aninhado, oficina de outro usuário ou sem dono, total da lista igual ao do detalhe, consultas que não crescem com o número de orçamentos |
+| `test_oficinas.py` | cadastrar e listar oficinas: dono vindo do token, campos proibidos, nome, cidade e telefone inválidos, ordem alfabética com acento, oficina sem dono fora da lista, tokens forjados |
 | `test_aprovacao.py` | aprovação e o red team (R1 a R8), inclusive a corrida |
 | `test_alertas.py` | regras puras dos alertas: normalização da descrição, limite da mão de obra, duplicados, ordem e os orçamentos 3, 5 e 11 do seed |
 | `test_alertas_historico.py` | regras puras do preço acima do teto e da troca recente: limites, unitário × subtotal, troca mais recente, empate, intervalos só de meses e ordem final |
@@ -902,19 +950,20 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_comparacao_api.py` | a rota de comparação: mediana com 5 usuários, mínimo, dono fora da comunidade, só aprovados, janela de 24 meses no limite, outro modelo, marca e combustível, normalização de marca e modelo, valor zero, um valor por usuário, as duas categorias genéricas, faixa só da fonte `MANUAL`, resposta sem dado dos outros, faixa do seed, ids adulterados, tokens forjados e IDOR |
 | `test_formatos.py`, `test_enums.py` | formatação de valores e meses; enums do Python iguais aos do banco |
 | `test_limite.py` | limite de tentativas: regra pura, 429 no login e no cadastro, e-mail inexistente, *password spraying*, cabeçalho de IP forjado, rajada simultânea, o semáforo do argon2 e o IP atrás de proxy |
-| `test_catalogo.py` | o `catalogo.sql` é igual às linhas do seed, sem dados de teste e sem comandos que apagam |
+| `test_catalogo.py` | o `catalogo.sql` é igual às linhas do seed, sem dados de teste (nem oficinas) e sem comandos que apagam |
 | `test_registros.py` | o log dos erros do banco e do 429 não traz e-mail, senha nem a consulta |
-| `test_seed.py` | dados do `seed.sql`: dono do veículo 1, orçamento 3 = `2146.00` e a manutenção do veículo 1 |
+| `test_seed.py` | dados do `seed.sql`: dono do veículo 1, orçamento 3 = `2146.00`, a manutenção do veículo 1, as oficinas próprias de cada usuário e orçamentos só com oficina do dono do veículo |
 | `test_fuzz.py` | fuzzing gerado pelo Schemathesis a partir do `/openapi.json` (nenhum 500, resposta dentro do schema) e o byte nulo em todo campo de texto |
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
-| `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json` |
+| `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json`; toda rota documenta os seus 401, 404 e 409 |
+| `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem a chave e o índice com os nomes que o `downgrade` apaga |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
 
 - **Trava do banco.** O `tests/conftest.py` aborta antes do primeiro teste se o `DATABASE_URL` não apontar para `bdrevisa_teste`. Um `.env` esquecido apontando para o banco de desenvolvimento não é apagado por engano.
-- **Cada teste cria e apaga os próprios dados.** A fixture `fabrica` cadastra usuários (e-mail aleatório), veículos, orçamentos e itens **pela API** e apaga tudo no fim, mesmo quando o teste falha. Não se usa rollback por transação porque as rotas abrem a própria `Session`, e o teste de corrida precisa de `commit` de verdade para a trava funcionar.
-- **Lixo é falha.** Uma fixture da sessão conta usuários, veículos, orçamentos, itens e manutenções antes e depois de tudo; se sobrar uma linha, o pytest acusa.
+- **Cada teste cria e apaga os próprios dados.** A fixture `fabrica` cadastra usuários (e-mail aleatório), oficinas, veículos, orçamentos e itens **pela API** e apaga tudo no fim, mesmo quando o teste falha. Não se usa rollback por transação porque as rotas abrem a própria `Session`, e o teste de corrida precisa de `commit` de verdade para a trava funcionar.
+- **Lixo é falha.** Uma fixture da sessão conta usuários, veículos, oficinas, orçamentos, itens e manutenções antes e depois de tudo; se sobrar uma linha, o pytest acusa.
 - **Sem credencial no código.** Os usuários do seed não têm senha (hash inválido de propósito). A fixture `login_seed` grava uma senha aleatória (`secrets.token_urlsafe`) só durante o teste e devolve o hash original no fim.
 - **O teste confere o efeito, não só o status.** Depois de um 404 ou 422, o teste confirma no banco que nada mudou (status do orçamento, contagem de itens, dono do veículo). Os 404 de "é de outro" e "não existe" são comparados pelo texto da resposta.
 - **Testes com a marca `lento`:** a corrida aprovar × recusar (15 rodadas com `threading.Barrier`) e a medição de tempo do login. Rodam no CI; localmente dá para pular.
@@ -1127,14 +1176,16 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Teto de preço igual para todo veículo | a `precos_referencia` só se liga à categoria: para não dar falso alarme no Compass diesel, o teto fica folgado para o Gol (filtro de combustível: teto R$ 240 para peça de R$ 25 a 50) | etapa própria (coluna nova) |
 | Unidade do item × unidade da faixa | o teto é por unidade (litro, frasco, jogo); se a oficina lançar "par" ou galão, a comparação sai errada | com dados reais (upload) |
 | Faixas de preço são um retrato | pesquisadas em 05/11/2026 no varejo online; o fator 1,5 é decisão, não dado | fonte `HISTORICO`/`EXTERNO` |
-| Sem listagem, alteração ou exclusão de orçamentos e itens | só criar e consultar | próximas etapas |
+| Sem alteração ou exclusão de orçamentos e itens | só criar, listar e consultar | próximas etapas |
+| Oficina sem alteração nem exclusão | um nome digitado errado fica como está; nomes repetidos são aceitos | quando o produto pedir |
+| Oficinas antigas sem dono | as 5 oficinas fictícias que já existiam continuam no banco sem dono, fora das listas; orçamentos antigos ainda apontam para elas e devolvem um `id_oficina` que não aparece no `GET /oficinas` (não há rota para ler o nome dela; o app precisa mostrar algo como "oficina não cadastrada") | limpeza manual, com autorização, se for preciso |
 | Manutenção só a partir de orçamento aprovado | um serviço feito antes de usar o app (sem orçamento) não entra no histórico; o banco exige `id_orcamento` | quando o produto pedir |
 | Manutenção sem alteração, exclusão nem `EM_ANDAMENTO` | nasce `CONCLUIDA` e não muda; um lançamento errado não tem correção pela API | próximas etapas |
 | Manutenção não atualiza o `km_atual` do veículo | o km do serviço fica só na manutenção | revisar com o app |
 | `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções | usa a data e o km do orçamento, não os do serviço feito | etapa própria |
-| Listagem de manutenções sem paginação | devolve o histórico inteiro do veículo; o volume por veículo é baixo | quando houver paginação nas listagens |
+| Listagens sem paginação | `GET /veiculos`, `GET /oficinas`, a lista de orçamentos e a de manutenções devolvem tudo de uma vez; o volume por usuário é baixo, mas não há limite de quantos veículos, oficinas e orçamentos uma conta cria | quando houver paginação nas listagens |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
-| Oficinas e categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `seed.sql`) | quando o produto pedir |
+| Categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `catalogo.sql` e das migrações) | quando o produto pedir |
 | Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
 | "Mesmo carro" pelo texto digitado | `Gol` e `Gol G5` não se juntam; o ano não entra | catálogo de modelos (tabela FIPE) |
 | Mão de obra genérica sem comparação | "Mão de obra" e "Material de consumo/diversos" continuam sem referência. A tendência é o usuário escolher a categoria genérica, e não a de serviço; com o piso de 5 usuários por carro e categoria, a referência dos serviços vai demorar a aparecer | revisar com dados reais |
@@ -1142,7 +1193,7 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Contas falsas mexem na referência | quem cria 5 contas e espera 30 dias define a mediana de um carro que ainda não tem usuários reais; com usuários reais, precisa de mais contas que eles. O cadastro só é limitado por IP | aceito; revisar com usuários reais (arredondar a mediana) |
 | Contas falsas revelam um valor | com 4 contas falsas de mais de 30 dias e valores escolhidos, a mediana passa a ser o valor exato do 5º usuário (sem nome, oficina nem data) | aceito; ver `docs/seguranca.md` |
 | Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta | coluna normalizada quando o volume crescer |
-| 401, 404 e 409 fora do `/openapi.json` | as rotas só documentam 200/201 e 422; o fuzzing não confere o status code (`status_code_conformance`) | documentar `responses` nas rotas |
+| 429 fora do `/openapi.json` | 401, 404 e 409 já estão documentados; o 429 do cadastro e do login ainda não, e o fuzzing não confere o status code (`status_code_conformance`) | documentar o 429 e ligar a checagem no fuzzing |
 
 ### Laboratório de SQL Injection
 
@@ -1199,7 +1250,7 @@ ALERTA! Item duplicado: bomba d'água
 database/
  ├── schema.sql      estrutura: tipos, tabelas, índices e restrições
  ├── seed.sql        dados iniciais e de teste (fictícios)
- ├── catalogo.sql    catálogo do banco de produção (oficinas, categorias e faixas de preço)
+ ├── catalogo.sql    catálogo do banco de produção (categorias e faixas de preço)
  ├── queries.sql     consultas de validação com o resultado esperado
  ├── modelo.dbml     código-fonte do diagrama (dbdiagram.io)
  └── diagrama.png    diagrama do banco
@@ -1256,6 +1307,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] API: cadastro de usuário, login (hash argon2 + JWT) e dono do veículo
 - [x] API: orçamentos e itens, com dono pelo veículo e total calculado
 - [x] API: aprovar ou recusar orçamento
+- [x] API: oficinas privadas por usuário, listagens (veículos, orçamentos com total, oficinas), `GET /usuarios/me` e 401/404/409 no `/openapi.json`
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
 - [ ] Upload do orçamento e extração automática dos itens por IA (planejada)
 - [x] Rota `/` de status (nome e versão da API)

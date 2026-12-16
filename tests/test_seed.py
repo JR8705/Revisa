@@ -1,4 +1,9 @@
 import pytest
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from api.database import engine
+from api.models import Oficina, Orcamento, Veiculo
 
 EMAILS_SEED = [
     "carlos.mendes@email.com",
@@ -66,3 +71,40 @@ def test_orcamento_1_ja_tem_manutencao(client, login_seed):
 def test_outros_nao_listam_manutencoes_do_veiculo_1(client, login_seed, email):
     r = client.get("/veiculos/1/manutencoes", headers=login_seed(email))
     assert r.status_code == 404
+
+
+def test_cada_usuario_do_seed_tem_as_proprias_oficinas(client, login_seed):
+    listas = [
+        client.get("/oficinas", headers=login_seed(email)).json()
+        for email in EMAILS_SEED
+    ]
+    ids = [{o["id"] for o in lista} for lista in listas]
+    assert [len(i) for i in ids] == [5, 5, 5]
+    assert not (ids[0] & ids[1] or ids[0] & ids[2] or ids[1] & ids[2])
+    assert [o["nome"] for o in listas[0]] == [o["nome"] for o in listas[1]]
+
+
+def test_orcamentos_do_seed_usam_oficina_do_dono_do_veiculo():
+    with Session(engine) as s:
+        misturados = s.scalar(
+            select(func.count())
+            .select_from(Orcamento)
+            .join(Veiculo, Orcamento.id_veiculo == Veiculo.id)
+            .join(Oficina, Orcamento.id_oficina == Oficina.id)
+            .where(Oficina.id_usuario.is_distinct_from(Veiculo.id_usuario))
+        )
+    assert misturados == 0
+
+
+def test_dono_nao_usa_oficina_de_outro_usuario_do_seed(client, login_seed):
+    oficina_da_ana = client.get(
+        "/oficinas", headers=login_seed("ana.ribeiro@email.com")
+    ).json()[0]["id"]
+    corpo = {"id_oficina": oficina_da_ana, "data_emissao": "2026-10-01", "km": 99000}
+    headers = login_seed(DONO_DO_VEICULO_1)
+    r = client.post("/veiculos/1/orcamentos", json=corpo, headers=headers)
+    if r.status_code == 201:
+        with Session(engine) as s:
+            s.execute(delete(Orcamento).where(Orcamento.id == r.json()["id"]))
+            s.commit()
+    assert r.status_code == 422
