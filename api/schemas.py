@@ -243,6 +243,11 @@ class ComparacaoItemResposta(ItemOrcamentoResposta):
     mercado: ReferenciaMercado | None
 
 
+class StatusResposta(BaseModel):
+    nome: str
+    versao: str
+
+
 class CategoriaResposta(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

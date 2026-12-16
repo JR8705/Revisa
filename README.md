@@ -3,9 +3,9 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 642 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 645 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
-Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado.
+Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
 **API publicada:** https://revisa-api-cmio.onrender.com · **Documentação interativa (Swagger):** https://revisa-api-cmio.onrender.com/docs
 
@@ -88,7 +88,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 642 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 645 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -103,7 +103,7 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 
 ## Próximos passos
 
-- Upload do orçamento (foto ou PDF) e extração automática dos itens.
+- Upload do orçamento (foto ou PDF) e extração automática dos itens por IA (planejada; hoje os itens são lançados à mão).
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
 - Revogação de token (logout) e refresh token.
@@ -123,7 +123,7 @@ Quem não entende de mecânica não tem como saber se um orçamento está caro, 
 
 - Cadastro de veículos e histórico de manutenções
 - Registro de orçamentos, com itens separados em peça e mão de obra
-- Extração automática dos itens a partir de foto ou PDF do orçamento
+- Extração automática dos itens a partir de foto ou PDF do orçamento, por IA (planejada; ainda não existe)
 - Comparação do preço de cada item com o que outros usuários pagaram no mesmo carro
 - Orçamento aprovado vira registro de manutenção
 - Alertas automáticos na análise do orçamento:
@@ -304,6 +304,8 @@ A API está publicada no plano gratuito do [Render](https://render.com) (o cont�
 ### Catálogo público e CORS
 
 `GET /categorias` é a única rota de dados sem token: devolve o catálogo compartilhado de categorias (`id`, `nome`, `grupo`, `intervalo_km`, `intervalo_meses`), sem dono, para um aplicativo mostrar o que cada item é e quando costuma ser trocado. Os preços de referência **não** são expostos. O `response_model` é a lista branca.
+
+`GET /` também é pública e devolve só o nome e a versão da API (`{"nome": "Revisa API", "versao": "0.1.0"}`), os mesmos do título do `/docs`, para conferir se o serviço está no ar. Não lê o banco.
 
 O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem credenciais e **sem o cabeçalho `Authorization`**, e expõe o `Retry-After` do 429. Um aplicativo no navegador consegue ler o catálogo, cadastrar e entrar, mas nenhum site consegue chamar as rotas com token (o pedido de verificação do navegador recebe 400), nem usar `PATCH`, `PUT` ou `DELETE`. Aplicativos nativos não passam por CORS.
 
@@ -905,6 +907,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_seed.py` | dados do `seed.sql`: dono do veículo 1, orçamento 3 = `2146.00` e a manutenção do veículo 1 |
 | `test_fuzz.py` | fuzzing gerado pelo Schemathesis a partir do `/openapi.json` (nenhum 500, resposta dentro do schema) e o byte nulo em todo campo de texto |
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
+| `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json` |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
@@ -1254,7 +1257,8 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] API: orçamentos e itens, com dono pelo veículo e total calculado
 - [x] API: aprovar ou recusar orçamento
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
-- [ ] Upload do orçamento e extração automática dos itens
+- [ ] Upload do orçamento e extração automática dos itens por IA (planejada)
+- [x] Rota `/` de status (nome e versão da API)
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)
 - [x] Motor de alertas: troca recente e preço acima da referência
 - [x] Comparador: preço de cada item contra a mediana da comunidade e a faixa de mercado
