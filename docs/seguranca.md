@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (645 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (740 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -48,6 +48,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 |---|---|
 | Dono no `WHERE` (IDOR aninhado) | testes de posse; a mutação que remove a defesa derruba 6 testes |
 | Consulta interna pelo objeto validado (IDOR lateral) | teste do vazamento; a mutação derruba 17 testes |
+| Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
 | Comparação com a comunidade só agregada (mínimo de 5 usuários, mediana, um valor por usuário, dono fora) | 21 mutações medidas; 20 derrubam testes (ver "Comparação com a comunidade") |
 | `PROXIES_CONFIAVEIS=3` | medido em produção com e sem `X-Forwarded-For` forjado |
 | Consulta parametrizada | sqlmap no nível máximo: não injetável |
@@ -226,9 +227,50 @@ O `<=` é esperado: o teste não consegue criar uma conta com exatamente 30 dias
 
 **O que a defesa não cobre.** Contas falsas com mais de 30 dias: a idade da conta atrasa o ataque, não o impede. Com 4 contas e valores escolhidos (2 muito baixos e 2 muito altos), a mediana dos 5 passa a ser exatamente o valor do 5º usuário. O atacante descobre um preço pago nos últimos 24 meses, sem saber por quem, em que oficina ou quando. Com 5 contas, ele define sozinho a referência de um carro que ainda não tem usuários reais. Mesmo sem contas falsas, quem acompanha a resposta ao longo do tempo vê a mediana mudar quando `usuarios` passa de 5 para 6, o que dá uma ideia aproximada do valor de quem entrou. Os casos estão em "Limites conhecidos".
 
+### Oficinas privadas e listagens
+
+**Cenário.** A oficina deixou de ser catálogo compartilhado e passou a ter dono (migração `8cc678661fb5`). Junto vieram quatro rotas de leitura: `GET /oficinas`, `GET /veiculos`, `GET /veiculos/{id}/orcamentos` e `GET /usuarios/me`. O atacante tentaria:
+
+1. **Usar a oficina de outra pessoa** no próprio orçamento (`"id_oficina": <id da oficina alheia>`). O orçamento ficaria ligado a um dado alheio, e a diferença entre "oficina alheia" e "não existe" contaria quais ids existem.
+2. **Escolher o dono** ao cadastrar a oficina, mandando `id_usuario` no corpo.
+3. **Listar o que é dos outros:** as oficinas, os veículos ou os orçamentos de todos, se a lista esquecer o filtro do dono.
+4. **Usar as oficinas antigas, sem dono** (as 5 fictícias que já estavam em produção), que não são de ninguém.
+5. **Ler a lista de orçamentos do veículo alheio**, ou descobrir se um veículo existe pela diferença entre "lista vazia" e "não encontrado".
+
+**O que foi feito.** 95 testes novos (de 645 para 740) conferem o banco depois da resposta: a oficina do intruso, uma oficina sem dono criada pelo teste e um id inexistente devolvem o **mesmo** 422 com o mesmo texto, e nenhum orçamento é gravado; `id_usuario`, `id` e `criado_em` no corpo dão 422 e nenhuma oficina é criada; cada lista traz só os dados do dono; a lista de orçamentos de veículo alheio e a de veículo inexistente dão o mesmo 404; 11 tokens forjados dão 401 em todas as rotas novas. No seed, um teste confere que nenhum orçamento aponta para oficina de outro dono.
+
+**Defesa.**
+
+- A oficina do orçamento é buscada com o id **e o dono no mesmo `WHERE`**; o id gravado é o da oficina devolvida pela consulta, não o do corpo. Oficina alheia, sem dono e inexistente caem no mesmo 422 "Oficina inválida.".
+- A ordem continua 404 → 422: o veículo é conferido antes da oficina, então o intruso não chega a testar oficinas em veículo alheio.
+- `POST /oficinas` grava o dono a partir do token; `forbid` barra `id_usuario` no corpo, e a resposta não devolve `id_usuario`.
+- Cada lista filtra pelo dono do token; a de orçamentos busca antes o veículo com o dono (404 igual ao de inexistente) e filtra pelo `veiculo.id` validado.
+- Sem dono = fora: `id_usuario` vazio nunca casa com o usuário do token, então as oficinas antigas não aparecem nem servem para orçamento novo, sem precisar apagá-las.
+
+**Garantia.** Mutações medidas em 16/12/2026, rodando `test_oficinas.py`, `test_orcamentos.py`, `test_veiculos.py`, `test_seed.py`, `test_auth.py`, `test_status.py`, `test_catalogo.py` e `test_migracoes.py` (sem os testes lentos):
+
+| Mutação | Testes que caem |
+|---|---|
+| `POST` de orçamento: oficina buscada sem o dono no `WHERE` | 2 |
+| `GET /oficinas` sem o filtro do dono | 5 |
+| `POST /oficinas` sem gravar o dono | 15 falhas e 60 erros (a `fabrica` deixa de conseguir criar orçamentos) |
+| `GET /veiculos` sem o filtro do dono | 2 |
+| Lista de orçamentos: veículo buscado sem o dono (`session.get`) | 1 |
+| Lista de orçamentos sem o filtro do veículo validado (lista os de todos) | 5 |
+| Lista de orçamentos com uma consulta por orçamento (N+1) | 1 (`test_consultas_nao_crescem_com_os_orcamentos`) |
+| Lista de orçamentos sem a ordem | 1 |
+| `GET /usuarios/me` sem conferir usuário apagado | 1 |
+| OpenAPI sem o 409 do `DELETE` de veículo / sem o 401 do `GET /oficinas` | 1 / 1 |
+| `OficinaCriar` sem `forbid` / sem aparar espaços / sem o padrão do telefone | 3 / 2 / 2 |
+| `GET /oficinas` sem a collation `und-x-icu` | **0** |
+
+A última linha é esperada no banco local: a ordenação padrão dele já põe `Ábaco` antes de `auto` e de `Oficina`, então tirar a collation não muda o resultado. A collation explícita fica para o resultado não depender da configuração do banco (com a ordenação `C`, `Oficina` viria antes de `auto` e `Ábaco` por último), como em `GET /categorias`.
+
+**Lixo no banco durante as mutações.** Na primeira rodada, dois testes deixaram linhas quando a defesa estava quebrada: o 201 inesperado gravou um orçamento que ninguém apagava e contaminou as mutações seguintes. Os testes passaram a apagar o que foi criado antes do `assert`, e a `fabrica` passou a registrar toda oficina que cria. Os números acima vêm da segunda rodada, num banco recriado, com a contagem de linhas conferida depois de cada mutação.
+
 ### O que não é IDOR
 
-Oficinas, categorias e faixas de preço de referência são **catálogo compartilhado**: não têm dono, e a consulta não filtra por usuário, de propósito. O risco ali é outro. Quando as faixas vierem dos preços lançados pelos usuários, alguém pode lançar valores falsos para mexer na referência (**envenenamento de dados**). Por isso, os alertas só usam as faixas de fonte `MANUAL`, pesquisadas e gravadas pelo projeto. A comparação com a comunidade usa os preços dos usuários, mas só na própria rota e com as defesas da seção anterior.
+Categorias e faixas de preço de referência são **catálogo compartilhado**: não têm dono, e a consulta não filtra por usuário, de propósito. O risco ali é outro. Quando as faixas vierem dos preços lançados pelos usuários, alguém pode lançar valores falsos para mexer na referência (**envenenamento de dados**). Por isso, os alertas só usam as faixas de fonte `MANUAL`, pesquisadas e gravadas pelo projeto. A comparação com a comunidade usa os preços dos usuários, mas só na própria rota e com as defesas da seção anterior.
 
 ## Entrada inválida (fuzzing e byte nulo)
 
@@ -575,7 +617,8 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 Sem `Content-Security-Policy` nem `X-Frame-Options`; `/docs` público | uma política rígida quebraria a documentação interativa; o `/docs` mostra o mapa da API a qualquer pessoa (sem dados) | quando o `/docs` sair de produção ou ganhar política própria |
 | 🟡 Sem limite de itens por orçamento | um orçamento com milhares de itens deixa a rota de alertas cara (negação de serviço por um usuário autenticado) | antes de ter usuários reais |
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
-| 🟡 401, 404, 409 e 429 fora do `/openapi.json` | o fuzzing não confere se o código de status está documentado | documentar as respostas nas rotas |
+| 🟡 429 fora do `/openapi.json` | 401, 404 e 409 estão documentados desde 16/12/2026; o 429 ainda não, e o fuzzing não confere se o código de status está documentado | documentar o 429 e ligar a checagem no fuzzing |
+| 🟡 Sem limite de oficinas, veículos e orçamentos por conta, e listas sem paginação | um usuário autenticado pode criar milhares de linhas e deixar as próprias listas caras (negação de serviço contra si mesmo e carga no banco) | paginação e limite por conta, antes de ter usuários reais |
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
 | 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | só contam contas com mais de 30 dias (06/12/2026); arredondar a mediana segue em aberto |
 | 🟡 Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta; com muitos orçamentos a rota fica cara | coluna normalizada e índice quando o volume crescer |
@@ -588,7 +631,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 645 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 740 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -596,6 +639,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Tema deste documento | Arquivo de teste |
 |---|---|
 | IDOR aninhado e lateral | `test_orcamentos.py`, `test_aprovacao.py`, `test_alertas_api.py`, `test_veiculos.py`, `test_manutencoes.py` |
+| Oficinas privadas e listagens | `test_oficinas.py`, `test_orcamentos.py`, `test_veiculos.py`, `test_auth.py`, `test_seed.py` |
 | Histórico de manutenções (posse, uma por orçamento, rajada) | `test_manutencoes.py`, `test_seed.py` |
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |

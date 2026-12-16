@@ -9,6 +9,8 @@
 - **Fato:** o dono do orçamento e da manutenção vem do veículo. Toda rota de orçamento passa por `buscar_orcamento_do_usuario` (`api/main.py`), que amarra orçamento, veículo da URL e dono numa consulta só.
 - **Fato:** listagem de veículo alheio devolve 404, não lista vazia (lista vazia confirmaria que o veículo existe). Padrão em `get_manutencoes`.
 - **Fato:** consultas internas filtram pelo objeto já validado (`orcamento.id_veiculo`, `veiculo.id`), nunca pelo id da URL.
+- **Fato (16/12/2026):** oficina tem dono (`oficinas.id_usuario`). O `POST` de orçamento busca a oficina com id **e** dono no mesmo `WHERE` e grava `oficina.id`; alheia, sem dono e inexistente dão o mesmo 422. Ordem 404 (veículo) → 422 (oficina).
+- **Fato:** oficina sem dono (`id_usuario` nulo) nunca casa com o token, então fica fora da lista e de orçamento novo sem precisar apagar nada. Orçamentos antigos ligados a ela continuam funcionando (`TestOrcamentoComOficinaSemDono`).
 
 ## Orçamentos e alertas
 
@@ -25,6 +27,8 @@
 
 ## Catálogo e CORS
 
+- **Fato (16/12/2026):** o `catalogo.sql` só tem categorias e faixas de preço; oficina é cadastrada pelo usuário (`POST /oficinas`). No `seed.sql` cada usuário tem cópias próprias das 5 oficinas (ids 1-5, 6-10, 11-15).
+
 - **Fato:** ordem de texto usa collation explícita `und-x-icu` (`GET /categorias`), para dar o mesmo resultado no Windows e no CI.
 
 ## Banco/Alembic
@@ -35,12 +39,17 @@
 - **Fato:** o contêiner roda `alembic upgrade head` na subida, então a migração vai para o Neon no deploy do merge.
 - **Fato:** restrição criada por migração leva nome explícito (`ck_manutencoes_km`), igual no `schema.sql`, para o `downgrade` conseguir apagá-la.
 - **Armadilha:** o PostgreSQL local é 18; o CI usa 16.
+- **Fato (16/12/2026):** `8cc678661fb5` cria `oficinas.id_usuario` com nomes explícitos (`fk_oficinas_id_usuario`, `ix_oficinas_id_usuario`) iguais no `schema.sql`; o `test_migracoes.py` confere os nomes no banco e no texto da migração. O `downgrade` perde o dono das oficinas (as linhas ficam).
+- **Fato:** para testar com o seed novo sem apagar nada, o `bdrevisa_teste` antigo foi renomeado (`ALTER DATABASE ... RENAME`) e um novo foi criado do `schema.sql` + `seed.sql`.
 
 ## Deploy (Docker/Render/Neon)
 
 ## Testes/CI
 
 - **Fato:** o detector de lixo (`banco_sem_lixo` no `conftest.py`) conta as tabelas inteiras: duas execuções de pytest ao mesmo tempo no mesmo banco dão falso "lixo".
+- **Armadilha (16/12/2026):** teste que grava pelo `login_seed` ou fora da `fabrica` deixa lixo **quando a defesa é removida na mutação** (o 201 inesperado nunca é apagado) e contamina as mutações seguintes. Apagar o que foi criado antes do `assert` e registrar na `fabrica` tudo que ela cria (`criar_oficina` guarda o id).
+- **Fato:** `contar_consultas()` (`tests/apoio.py`) conta os comandos SQL de um trecho; usado para provar que a lista de orçamentos não faz N+1.
+- **Armadilha:** mutação que acrescenta código depois da defesa não quebra nada; trocar o trecho da defesa em si.
 - **Fato:** arquivo novo criado pelo Claude Code sai em LF; converter para CRLF antes do commit.
 - **Armadilha:** o `sed -i` do Git Bash grava o arquivo em LF (tira o CRLF do arquivo inteiro). Editar arquivo CRLF com Python lendo e gravando bytes.
 - **Fato:** o `ruff` fica na mesma versão no `requirements_dev.txt`, no CI e no pre-commit; o Dependabot sobe só o primeiro e precisa ser revertido ou alinhado nos três.
@@ -48,6 +57,8 @@
 ## App mobile
 
 ## Decisões
+
+- **16/12/2026:** oficina privada por usuário; oficinas sem dono fora da lista e de orçamentos novos; oficinas fictícias fora do `catalogo.sql`; listagens sem paginação. Decisões do Wellington, seguindo as recomendações.
 
 - **05/12/2026:** comparação com a comunidade: marca e modelo normalizados + combustível; categoria e valor unitário; só aprovados de 24 meses; mínimo de 5 usuários; mediana com um valor por usuário; sem dados, a faixa `MANUAL`; nada de orçamento fictício. Categorias de mão de obra por serviço ficam para o item seguinte. Decisão do Wellington, seguindo as recomendações.
 
