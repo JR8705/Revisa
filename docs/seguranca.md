@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (555 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (642 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -588,7 +588,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 555 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 642 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
