@@ -21,6 +21,8 @@ from api.config import (
     LIMITE_LOGIN_IP,
     MESES_COMUNIDADE,
     MINIMO_USUARIOS_COMUNIDADE,
+    NOME_API,
+    VERSAO_API,
 )
 from api.database import engine
 from api.enums import FontePrecoEnum, StatusOrcamentoEnum
@@ -60,6 +62,7 @@ from api.schemas import (
     OrcamentoDetalheResposta,
     OrcamentoResposta,
     OrcamentoStatusAtualizar,
+    StatusResposta,
     Texto,
     TokenResposta,
     UsuarioCriar,
@@ -76,7 +79,7 @@ IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
 COM_ACENTO = "áàâãäåéèêëíìîïóòôõöúùûüçñý"
 SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucny"
 
-app = FastAPI()
+app = FastAPI(title=NOME_API, version=VERSAO_API)
 app.add_exception_handler(RequestValidationError, validacao_sem_input)
 esquema_bearer = HTTPBearer(
     description="Cole o access_token devolvido pelo POST /login."
@@ -108,9 +111,9 @@ async def adicionar_cabecalhos_seguranca(request: Request, call_next):
     return resposta
 
 
-@app.get("/")
-async def root():
-    return {"message": "Hello World"}
+@app.get("/", response_model=StatusResposta)
+def get_status():
+    return {"nome": NOME_API, "versao": VERSAO_API}
 
 
 @app.get("/categorias", response_model=list[CategoriaResposta])
