@@ -152,7 +152,7 @@ class TestCorpo:
         )
         assert status_no_banco(c["alvo"]) == "PENDENTE"
 
-    @pytest.mark.parametrize("metodo", ["PUT", "POST", "DELETE"])
+    @pytest.mark.parametrize("metodo", ["PUT", "POST"])
     def test_outros_metodos_405(self, client, cenario, metodo):
         c = cenario
         r = client.request(

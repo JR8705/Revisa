@@ -192,10 +192,51 @@ class ItemOrcamentoCriar(BaseModel):
     )
 
 
-class OrcamentoStatusAtualizar(BaseModel):
+class ItemOrcamentoAtualizar(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id_categoria: int = Field(default=None, gt=0, le=2147483647)
+    descricao: Texto = Field(default=None, min_length=1, max_length=255)
+    tipo: TipoItemEnum = Field(default=None)
+    quantidade: Decimal = Field(
+        default=None, gt=0, max_digits=10, decimal_places=2, allow_inf_nan=False
+    )
+    valor_unitario: Decimal = Field(
+        default=None, ge=0, max_digits=10, decimal_places=2, allow_inf_nan=False
+    )
+
+    @model_validator(mode="after")
+    def verificar_campos(self) -> Self:
+
+        if not self.model_fields_set:
+            raise ValueError("Envie pelo menos um campo.")
+        return self
+
+
+class OrcamentoAtualizar(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal[StatusOrcamentoEnum.APROVADO, StatusOrcamentoEnum.RECUSADO]
+    id_oficina: int = Field(default=None, gt=0, le=2147483647)
+    data_emissao: date = Field(default=None)
+    km: int = Field(default=None, ge=0, le=6000000)
+    status: Literal[StatusOrcamentoEnum.APROVADO, StatusOrcamentoEnum.RECUSADO] = Field(
+        default=None
+    )
+
+    @field_validator("data_emissao")
+    @classmethod
+    def verificar_emissao(cls, data_emissao: date) -> date:
+
+        if not emissao_valida(data_emissao):
+            raise ValueError("A data de emissão não pode ser maior que a data atual.")
+        return data_emissao
+
+    @model_validator(mode="after")
+    def verificar_campos(self) -> Self:
+
+        if not self.model_fields_set:
+            raise ValueError("Envie pelo menos um campo.")
+        return self
 
 
 class ManutencaoCriar(BaseModel):
