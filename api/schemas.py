@@ -250,9 +250,17 @@ class LoginEntrada(BaseModel):
     senha: str = Field(max_length=128)
 
 
+class RenovacaoEntrada(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: Texto = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
 class TokenResposta(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = Field(default="bearer")
+    expires_in: int
 
 
 class AlertaResposta(BaseModel):

@@ -1,6 +1,6 @@
 import calendar
 import math
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from api.enums import StatusOrcamentoEnum, TipoCombustivelEnum
@@ -110,3 +110,13 @@ def ip_do_pedido(ip_conexao, encaminhado, saltos):
         return ip_conexao
 
     return resultado
+
+
+def sessao_aberta(revogada_em, expira_em, agora) -> bool:
+
+    return revogada_em is None and agora < expira_em
+
+
+def prazo_sem_uso(agora, expira_maximo_em, dias):
+
+    return min(agora + timedelta(days=dias), expira_maximo_em)

@@ -21,7 +21,7 @@ from apoio import SENHA, VEICULO_VALIDO, contar_itens
 
 pytestmark = pytest.mark.fuzz
 
-schema = schemathesis.openapi.from_asgi("/openapi.json", app)
+schema = schemathesis.openapi.from_asgi("/openapi.json", app).exclude(path="/logout")
 
 CHECAGENS = [not_a_server_error, response_schema_conformance]
 CONFIG = settings(

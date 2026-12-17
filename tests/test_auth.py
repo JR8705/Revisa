@@ -27,11 +27,13 @@ HASH_PLACEHOLDER = "$2b$12$PLACEHOLDER.gerar.pela.aplicacao.0000000000000000000"
 
 def assinado(payload):
     validade = datetime.now(UTC) + timedelta(minutes=5)
-    return jwt.encode({**payload, "exp": validade}, JWT_SECRET, algorithm=JWT_ALGORITMO)
+    return jwt.encode(
+        {"sid": 1, **payload, "exp": validade}, JWT_SECRET, algorithm=JWT_ALGORITMO
+    )
 
 
 def test_token_ida_e_volta():
-    assert ler_token(criar_token(7)) == 7
+    assert ler_token(criar_token(7, 3)) == (7, 3)
 
 
 @pytest.mark.parametrize("sub", ["abc", "", "7.5"])
@@ -65,7 +67,7 @@ def test_login_correto(client, conta):
     assert r.status_code == 200
     dados = r.json()
     assert dados["token_type"] == "bearer"  # noqa: S105
-    assert ler_token(dados["access_token"]) == id_do_token(conta[1])
+    assert ler_token(dados["access_token"])[0] == id_do_token(conta[1])
 
 
 def test_login_erros_identicos(client, conta):

@@ -16,3 +16,7 @@ def avisar_erro_banco(rota, erro):
 
 def avisar_limite(tipos):
     logger.warning("Limite de tentativas atingido: %s", ", ".join(tipos))
+
+
+def avisar_reuso_sessao(id_sessao):
+    logger.warning("Token de renovação reusado: sessão %s revogada", id_sessao)
