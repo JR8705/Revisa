@@ -26,6 +26,8 @@ from api.models import (  # noqa: E402
     Manutencao,
     Oficina,
     Orcamento,
+    Sessao,
+    TokenRenovacao,
     Usuario,
     Veiculo,
 )
@@ -37,7 +39,16 @@ def contar_linhas():
     with Session(engine) as s:
         return {
             t.__tablename__: s.scalar(select(func.count()).select_from(t))
-            for t in (Usuario, Veiculo, Oficina, Orcamento, ItemOrcamento, Manutencao)
+            for t in (
+                Usuario,
+                Sessao,
+                TokenRenovacao,
+                Veiculo,
+                Oficina,
+                Orcamento,
+                ItemOrcamento,
+                Manutencao,
+            )
         }
 
 
@@ -52,7 +63,12 @@ def banco_sem_lixo():
 @pytest.fixture(autouse=True)
 def limite_folgado(monkeypatch):
     tentativas.limpar()
-    for nome in ("LIMITE_LOGIN_EMAIL", "LIMITE_LOGIN_IP", "LIMITE_CADASTRO_IP"):
+    for nome in (
+        "LIMITE_LOGIN_EMAIL",
+        "LIMITE_LOGIN_IP",
+        "LIMITE_CADASTRO_IP",
+        "LIMITE_RENOVACAO_IP",
+    ):
         monkeypatch.setattr(f"api.main.{nome}", 10_000)
     yield
     tentativas.limpar()
@@ -196,4 +212,5 @@ def login_seed(client):
                 .where(Usuario.id == id_usuario)
                 .values(senha_hash=senha_hash)
             )
+        s.execute(delete(Sessao).where(Sessao.id_usuario.in_(list(originais))))
         s.commit()

@@ -67,6 +67,33 @@ class Usuario(Base):
     )
 
 
+class Sessao(Base):
+    __tablename__ = "sessoes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_usuario: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE")
+    )
+    criada_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expira_maximo_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revogada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TokenRenovacao(Base):
+    __tablename__ = "tokens_renovacao"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_sessao: Mapped[int] = mapped_column(ForeignKey("sessoes.id", ondelete="CASCADE"))
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    usado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Oficina(Base):
     __tablename__ = "oficinas"
 

@@ -39,3 +39,40 @@ def test_banco_e_migracao_usam_os_mesmos_nomes_na_oficina():
         ).all()
     assert fks == ["fk_oficinas_id_usuario"]
     assert "ix_oficinas_id_usuario" in indices
+
+
+def test_sessoes_com_nomes_da_migracao_e_cascata():
+    migracao = (
+        RAIZ / "alembic" / "versions" / "434945a6f06e_sessoes_e_tokens_de_renovacao.py"
+    ).read_text(encoding="utf-8")
+    nomes = (
+        "fk_sessoes_id_usuario",
+        "fk_tokens_renovacao_id_sessao",
+        "ck_sessoes_prazos",
+        "uq_tokens_renovacao_hash",
+        "ix_sessoes_id_usuario",
+        "ix_tokens_renovacao_id_sessao",
+    )
+    for nome in nomes:
+        assert f"'{nome}'" in migracao, nome
+    with engine.connect() as conexao:
+        restricoes = dict(
+            conexao.execute(
+                text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid IN ('sessoes'::regclass, 'tokens_renovacao'::regclass) "
+                    "AND contype IN ('f', 'c', 'u')"
+                )
+            ).all()
+        )
+        indices = conexao.scalars(
+            text(
+                "SELECT indexname FROM pg_indexes "
+                "WHERE tablename IN ('sessoes', 'tokens_renovacao')"
+            )
+        ).all()
+    assert set(restricoes) == set(nomes[:4])
+    for nome in nomes[:2]:
+        assert "ON DELETE CASCADE" in restricoes[nome], nome
+        assert "DEFERRABLE" in restricoes[nome], nome
+    assert set(nomes[4:]) <= set(indices)
