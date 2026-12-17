@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 740 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 837 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -26,7 +26,8 @@ Aplicativo para registrar manutenções de veículos e **analisar orçamentos de
 Cada item tem teste automatizado; os detalhes (cenário de ataque, defesa e a prova de que o teste cai se a defesa for removida) estão em [`docs/seguranca.md`](docs/seguranca.md).
 
 - **Senhas com Argon2** e **login com resposta igual** para e-mail inexistente e senha errada (mesma mensagem e tempo equivalente), para não revelar quais contas existem.
-- **JWT** assinado com segredo lido do ambiente; a API não sobe sem ele ou com ele curto demais. Os testes cobrem 11 formas de token forjado.
+- **JWT** assinado com segredo lido do ambiente; a API não sobe sem ele ou com ele curto demais. Os testes cobrem 16 formas de token forjado.
+- **Sessão com renovação e logout:** token de acesso de 15 minutos e token de renovação com rotação; reusar um token de renovação já trocado fecha a sessão (sinal de cópia). O banco guarda só o hash SHA-256 do token. O logout derruba na hora até o token de acesso daquela sessão.
 - **Isolamento entre usuários:** o dono dos dados entra no `WHERE` de toda consulta, inclusive nos recursos aninhados (orçamento → veículo → usuário). Recurso de outro usuário responde 404, como se não existisse. Testado contra IDOR direto, aninhado e lateral.
 - **Limite de tentativas** no login (por e-mail e por IP) e no cadastro, com 429 e `Retry-After`. Um teste de rajada achou uma corrida (30 logins simultâneos passavam pelo limite de 5); a correção checa e registra na mesma trava.
 - **Concorrência:** aprovar e recusar o mesmo orçamento ao mesmo tempo é serializado com trava de linha (`SELECT ... FOR UPDATE`).
@@ -88,7 +89,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 740 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 837 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -106,7 +107,6 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 - Upload do orçamento (foto ou PDF) e extração automática dos itens por IA (planejada; hoje os itens são lançados à mão).
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
-- Revogação de token (logout) e refresh token.
 - Paginação nas listagens e rotas para alterar e apagar orçamentos e oficinas.
 
 Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
@@ -341,7 +341,9 @@ Com o servidor rodando, a documentação interativa da API fica em `http://127.0
 | `GET /` | não | Verifica se a API está no ar |
 | `GET /categorias` | não | Lista o catálogo de categorias de itens (id, nome, grupo e intervalos de troca), ordenado por nome (200) |
 | `POST /usuarios` | não | Cadastra um usuário (201); 429 acima de 5 tentativas por hora do mesmo IP |
-| `POST /login` | não | Troca e-mail e senha por um token (200); 429 depois de 5 falhas no mesmo e-mail |
+| `POST /login` | não | Troca e-mail e senha por um token de acesso e um de renovação (200); 429 depois de 5 falhas no mesmo e-mail |
+| `POST /login/renovar` | não | Troca o token de renovação por um par novo (200); o antigo deixa de valer; 401 se a sessão estiver fechada; 429 depois de 20 falhas do mesmo IP em 15 minutos |
+| `POST /logout` | **token** | Fecha a sessão do token (204); o token de acesso e o de renovação dela deixam de valer na hora |
 | `GET /usuarios/me` | **token** | Devolve a conta do usuário logado: `id`, `nome` e `email` (200) |
 | `POST /oficinas` | **token** | Cadastra uma oficina do usuário logado (201) |
 | `GET /oficinas` | **token** | Lista as oficinas do usuário logado em ordem alfabética (200; lista vazia se não houver) |
@@ -366,7 +368,7 @@ O token vai no cabeçalho `Authorization: Bearer <token>`. No `/docs`, faça o `
 
 ### Cadastro e login
 
-Fluxo: `POST /usuarios` cria a conta, `POST /login` devolve um token, e as rotas de veículos exigem esse token.
+Fluxo: `POST /usuarios` cria a conta, `POST /login` abre uma sessão e devolve dois tokens, e as rotas de veículos exigem o token de acesso. Quando ele vence, `POST /login/renovar` troca o token de renovação por um par novo; `POST /logout` fecha a sessão.
 
 Exemplo de `POST /usuarios`:
 
@@ -387,7 +389,7 @@ Exemplo de `POST /login` e a resposta (200):
 ```
 
 ```json
-{"access_token": "<token JWT>", "token_type": "bearer"}
+{"access_token": "<token JWT>", "refresh_token": "<43 caracteres>", "token_type": "bearer", "expires_in": 900}
 ```
 
 Respostas observadas:
@@ -397,13 +399,13 @@ Respostas observadas:
 | `POST /usuarios` válido | 201 | usuário criado; e-mail gravado em minúsculas e sem espaços nas pontas |
 | `POST /usuarios` com e-mail já cadastrado | 409 | `E-mail já cadastrado.` |
 | `POST /usuarios` com senha de 7 caracteres, e-mail inválido ou campo extra | 422 | erro de validação |
-| `POST /login` correto | 200 | token |
+| `POST /login` correto | 200 | token de acesso e token de renovação; abre uma sessão |
 | `POST /login` com e-mail em maiúsculas | 200 | o e-mail é normalizado igual ao cadastro |
 | `POST /login` com senha errada | 401 | `E-mail ou senha incorretos.` |
 | `POST /login` com e-mail inexistente | 401 | **a mesma** resposta, com o mesmo status e a mesma mensagem |
 | `POST /login` com senha de 129 caracteres ou campo extra | 422 | erro de validação |
 | Rota de veículo sem token, com `Bearer` vazio ou com outro esquema (`Basic`) | 401 | `Not authenticated` |
-| Rota de veículo com token inválido, adulterado ou expirado | 401 | `Token inválido.` |
+| Rota de veículo com token inválido, adulterado, expirado ou de sessão fechada | 401 | `Token inválido.` |
 | Veículo de outro usuário (leitura, alteração ou exclusão) | 404 | `Veículo não encontrado.`, idêntico ao de um veículo que não existe |
 
 Decisões:
@@ -413,9 +415,52 @@ Decisões:
 - **Tempo igual nos dois casos:** com e-mail inexistente, a API confere a senha contra um hash falso (argon2 de verdade, gerado uma vez na inicialização), então a resposta leva o mesmo tempo. Medido: 0,063 s com senha errada contra 0,060 s com e-mail inexistente.
 - **Cadastro revela e-mail repetido (409):** decisão de produto, porque o usuário precisa saber que já tem conta. O custo é que um atacante pode testar quais e-mails existem pelo cadastro; a mitigação é o limite de tentativas por IP (ver [Limite de tentativas](#limite-de-tentativas)).
 - **POST para o login:** as credenciais vão no corpo, e não na URL, que fica registrada em logs.
-- **Token JWT (HS256, 30 minutos):** o `sub` é o id do usuário em texto, o `exp` é obrigatório e a leitura só aceita o algoritmo esperado (bloqueia o ataque `alg: none`). O segredo vem do `.env`.
-- **Dependência `usuario_atual`:** lê o token, valida, e **consulta o banco** para confirmar que o usuário ainda existe. Se o usuário foi apagado, o token deixa de valer na hora. Token ausente, adulterado, expirado, sem `exp`, com outro segredo, com `sub` que não é número ou de usuário apagado: todos devolvem o mesmo 401.
+- **Token JWT (HS256, 15 minutos):** o `sub` é o id do usuário em texto, o `sid` é o id da sessão (número), `exp`, `sub` e `sid` são obrigatórios e a leitura só aceita o algoritmo esperado (bloqueia o ataque `alg: none`). O segredo vem do `.env`.
+- **Dependência `sessao_atual`:** lê o token, valida, e **consulta o banco** para confirmar que a sessão do `sid` é do usuário do `sub` (os dois no `WHERE`) e continua aberta. Logout, sessão vencida ou usuário apagado (as sessões vão junto, por `ON DELETE CASCADE`) derrubam o token na hora. Token ausente, adulterado, expirado, sem `exp`, sem `sid`, com outro segredo, com `sub` que não é número, com a sessão de outro usuário ou de sessão fechada: todos devolvem o mesmo 401.
 - **Dono do veículo vem do token:** `id_usuario` não existe mais no corpo (enviá-lo dá 422). Toda consulta de veículo filtra pelo dono **dentro do `WHERE`**, então o veículo alheio simplesmente não existe para quem pergunta. O erro é 404 e não 403, para não confirmar que o veículo existe.
+
+### Sessão: renovação e logout
+
+Cada `POST /login` abre uma **sessão** (tabela `sessoes`) e devolve dois tokens:
+
+- **Token de acesso** (`access_token`): JWT de 15 minutos (`expires_in: 900`), que vai em toda rota com token. Ele leva o id da sessão (`sid`); por isso o logout derruba até ele na hora.
+- **Token de renovação** (`refresh_token`): 43 caracteres sorteados (256 bits). Serve só para `POST /login/renovar`, que devolve um par novo e **gasta** o antigo (rotação). O banco guarda só o hash SHA-256 (`tokens_renovacao`); quem ler o banco não consegue usar o token.
+
+Exemplo de `POST /login/renovar` (a resposta tem o mesmo formato da do login):
+
+```json
+{"refresh_token": "<o refresh_token recebido por último>"}
+```
+
+Respostas observadas:
+
+| Requisição | Status | Resultado |
+|---|---|---|
+| Renovação com o último token recebido | 200 | par novo; o token usado deixa de valer; a sessão ganha mais 30 dias sem uso |
+| Renovação com um token **já usado** | 401 | `Sessão inválida.`, e a **sessão inteira** fecha: o token novo e o token de acesso dela também param |
+| Token desconhecido, de sessão fechada (logout, vencida, limite de sessões) ou de usuário apagado | 401 | **a mesma** resposta `Sessão inválida.` |
+| Token fora do formato (tamanho, caractere, byte nulo), corpo vazio ou campo extra | 422 | erro de validação; nada muda no banco |
+| Tentativa depois de 20 falhas do mesmo IP em 15 minutos | 429 | `Retry-After`; renovações que dão certo não contam |
+| `POST /logout` com o token de acesso | 204 | a sessão fecha; as outras sessões da mesma conta continuam |
+| `POST /logout` de novo, ou sem token, ou com token forjado | 401 | nada muda |
+
+Regras da sessão:
+
+- **Prazos:** a sessão fecha depois de **30 dias sem uso** (cada renovação empurra o prazo) e, de qualquer jeito, **90 dias** depois do login. Depois disso, só com a senha.
+- **Reuso fecha tudo:** se alguém copiou o token de renovação e usou primeiro, a renovação do dono vai usar um token já gasto; a API entende como cópia e fecha a sessão dos dois. O dono entra de novo com a senha; quem copiou perde o acesso.
+- **Até 10 sessões por conta:** o 11º login fecha a sessão aberta há mais tempo, mesmo que ela esteja em uso todo dia (conta a data do login, não a do último uso). A cada login, as sessões fechadas e vencidas da conta são apagadas.
+- **Renovação com trava de linha:** a renovação trava a linha da sessão antes de ler o token. Duas renovações com o mesmo token ao mesmo tempo não geram dois pares: a segunda espera a primeira e cai no caso de reuso. A trava segue a mesma ordem do login (sessão antes do token), para os dois não ficarem esperando um pelo outro (deadlock).
+- **Respostas com token** (login e renovação) saem com `Cache-Control: no-store`, para nenhum cache guardar os tokens.
+
+**Para o app (Expo):**
+
+- **Renovar uma vez por vez (fila única).** Duas renovações ao mesmo tempo com o mesmo token contam como reuso e **derrubam a sessão** (decisão D3, sem tolerância). Se várias telas receberem 401 juntas, uma só renova e as outras esperam o resultado e repetem o pedido com o token novo.
+- Guardar sempre o **último** `refresh_token` recebido (no armazenamento seguro do aparelho, como o `expo-secure-store`), e trocá-lo antes de qualquer outro pedido.
+- **Não repetir sozinho uma renovação que ficou sem resposta** (queda de rede, app fechado no meio). A API pode ter trocado o token antes de a resposta chegar; repetir com o token antigo conta como reuso e fecha a sessão. Nada de repetição automática (estilo `axios-retry`) nessa rota: sem resposta, a sessão é tratada como perdida e o app pede a senha.
+- Renovar quando o token de acesso vencer (401 em rota com token ou `expires_in` passado). `Sessão inválida.` na renovação manda para a tela de login.
+- **429 na renovação não gasta o token:** esperar o `Retry-After` e repetir com o **mesmo** token, sem mandar para o login. O limite é por IP; numa rede móvel com IP compartilhado, outros aparelhos podem ter gastado as tentativas.
+- **422 na renovação é erro do app** (token fora do formato), não do usuário.
+- **Logout:** chamar `POST /logout` com o token de acesso. Se der 401 porque o token de acesso venceu, renovar e repetir o logout com o token novo; só então apagar os dois tokens do aparelho. Se a renovação também falhar, a sessão já está fechada no servidor. Apagar os tokens sem fechar a sessão deixa ela aberta por até 30 dias para quem tiver uma cópia do token de renovação.
 
 ### Limite de tentativas
 
@@ -458,7 +503,7 @@ As rotas não escrevem SQL à mão. Cada peça tem um papel:
 | `api/comparacao.py` | Regras puras da comparação com a comunidade: `referencia_comunidade` (mediana, um valor por usuário, mínimo de usuários), `diferenca_percentual` e `gerar_comparacao` |
 | `api/models.py` | Models `Usuario`, `Veiculo`, `Oficina`, `CategoriaItem`, `Orcamento` e `ItemOrcamento` (SQLAlchemy): as tabelas descritas em Python, inclusive colunas internas e pessoais |
 | `api/schemas.py` | Schemas Pydantic: entrada (`VeiculoCriar`, `VeiculoAtualizar`, `UsuarioCriar`, `LoginEntrada`, `OrcamentoCriar`, `ItemOrcamentoCriar`, `OrcamentoStatusAtualizar`) e resposta (`VeiculoResposta`, `UsuarioResposta`, `TokenResposta`, `OrcamentoResposta`, `OrcamentoDetalheResposta`, `ItemOrcamentoResposta`) |
-| `api/main.py` | Rotas, a dependência `usuario_atual` e a busca `buscar_orcamento_do_usuario` |
+| `api/main.py` | Rotas, as dependências `sessao_atual` e `usuario_atual` e a busca `buscar_orcamento_do_usuario` |
 
 ```
 banco → model → rota → schema de resposta → JSON
@@ -937,7 +982,8 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | Arquivo | O que cobre |
 |---|---|
 | `test_regras.py`, `test_schemas.py` | funções puras e schemas, sem banco |
-| `test_auth.py` | token, login (mensagem e tempo iguais nos dois erros), 11 formas de token forjado e `GET /usuarios/me` |
+| `test_auth.py` | token, login (mensagem e tempo iguais nos dois erros), 16 formas de token forjado e `GET /usuarios/me` |
+| `test_sessoes.py` | sessão: login guarda só o hash, rotação, reuso que fecha a sessão, logout imediato sem derrubar outras sessões, sessão de outro usuário no token, prazos (sem uso e teto), usuário apagado, limite de 10 sessões, rajada de renovação, corpo inválido e limite por IP |
 | `test_veiculos.py` | CRUD e listagem, dono dos dados (IDOR), injeção, campos gigantes, valores quebrados, 409 ao apagar veículo com orçamento |
 | `test_orcamentos.py` | criar, listar e consultar orçamento, adicionar item, IDOR aninhado, oficina de outro usuário ou sem dono, total da lista igual ao do detalhe, consultas que não crescem com o número de orçamentos |
 | `test_oficinas.py` | cadastrar e listar oficinas: dono vindo do token, campos proibidos, nome, cidade e telefone inválidos, ordem alfabética com acento, oficina sem dono fora da lista, tokens forjados |
@@ -956,7 +1002,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_fuzz.py` | fuzzing gerado pelo Schemathesis a partir do `/openapi.json` (nenhum 500, resposta dentro do schema) e o byte nulo em todo campo de texto |
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
 | `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json`; toda rota documenta os seus 401, 404 e 409 |
-| `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem a chave e o índice com os nomes que o `downgrade` apaga |
+| `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões) |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
@@ -1166,7 +1212,11 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Limite de tentativas em memória | os contadores zeram quando a API reinicia e não são divididos entre processos: só vale com uma instância e um worker | S6 (armazenamento externo) |
 | Quantidade de proxies | `PROXIES_CONFIAVEIS` precisa bater com a hospedagem: menor que o real, todos dividem o contador do proxy; maior, o cliente consegue forjar o IP | medido em 15/11/2026: 3 no Render; medir de novo se a hospedagem mudar |
 | Bloqueio de conta alheia | quem sabe o e-mail de alguém consegue bloquear o login dessa pessoa por 15 minutos com 5 senhas erradas | aceito (custo do limite por e-mail) |
-| Token sem revogação | o token vale até expirar (30 min); não há logout nem refresh token. Usuário apagado é barrado na hora | futuro |
+| Duas renovações ao mesmo tempo derrubam a sessão | é o custo da detecção de reuso sem tolerância (decisão D3); o app precisa renovar uma vez por vez | regra do app |
+| Sem "sair de todos os aparelhos" | o logout fecha só a sessão do token; não há troca de senha que feche as outras | junto com a troca de senha |
+| Logout só pelo app nativo | o CORS não libera o cabeçalho `Authorization`, então um app no navegador não chama `POST /logout` (a renovação, sem token, funciona) | aceito (decisão do CORS) |
+| Tokens de renovação usados ficam no banco até a sessão fechar | servem para reconhecer o reuso; uma sessão de 90 dias usada o tempo todo chega a milhares de linhas pequenas (uma a cada 15 minutos de uso). Sessões fechadas e vencidas só são apagadas no login seguinte da mesma conta; as de quem nunca mais entra ficam | limpeza periódica, se o volume crescer |
+| Logout com o token de acesso vencido | dá 401 e não fecha a sessão; o app precisa renovar e repetir (ver "Para o app") | aceitar o token de renovação no corpo do logout, se o app pedir |
 | Senha só com espaços | uma senha de 8 espaços é aceita | revisar |
 | Mensagem do 409 do cadastro, do DELETE e da manutenção | supõem a causa sem checar; na manutenção, todo `IntegrityError` vira "já tem manutenção registrada" (hoje só a chave `UNIQUE` chega ali) | revisar quando outras tabelas apontarem para `veiculos` ou `manutencoes` ganhar restrição nova |
 | Arredondamento do banqueiro | os subtotais usam o padrão `ROUND_HALF_EVEN` do Python: `5.005` vira `5.00`. Pode divergir 1 centavo do valor impresso pela oficina. Decisão do autor: manter | revisar |
@@ -1256,7 +1306,7 @@ database/
  └── diagrama.png    diagrama do banco
 
 api/
- ├── main.py         aplicação FastAPI, rotas e a dependência usuario_atual
+ ├── main.py         aplicação FastAPI, rotas e as dependências sessao_atual e usuario_atual
  ├── erros.py        resposta 422 sem ecoar o valor recebido, erro_422 (422 no formato da validação) e erro_429
  ├── database.py     conexão com o banco (lê DATABASE_URL do .env)
  ├── config.py       configuração do token (lê JWT_SECRET do .env), os limites de tentativas e os parâmetros da comparação
@@ -1305,6 +1355,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Protótipo em terminal do cálculo e dos alertas
 - [x] API: CRUD de veículos (consultar, cadastrar, alterar, apagar)
 - [x] API: cadastro de usuário, login (hash argon2 + JWT) e dono do veículo
+- [x] Sessão: token de renovação com rotação e detecção de reuso, logout com revogação imediata
 - [x] API: orçamentos e itens, com dono pelo veículo e total calculado
 - [x] API: aprovar ou recusar orçamento
 - [x] API: oficinas privadas por usuário, listagens (veículos, orçamentos com total, oficinas), `GET /usuarios/me` e 401/404/409 no `/openapi.json`
