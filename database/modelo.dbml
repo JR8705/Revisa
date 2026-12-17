@@ -99,6 +99,37 @@ Table usuarios {
   criado_em timestamptz [not null, default: `now()`]
 }
 
+Table sessoes {
+  id integer [pk, increment]
+  id_usuario integer [not null, ref: > usuarios.id, note: 'ON DELETE CASCADE']
+  criada_em timestamptz [not null, default: `now()`]
+  expira_em timestamptz [not null, note: '30 dias sem uso; empurrado a cada renovação']
+  expira_maximo_em timestamptz [not null, note: '90 dias depois do login']
+  revogada_em timestamptz [note: 'Preenchido no logout ou no reuso de token de renovação']
+
+  indexes {
+    id_usuario [name: 'ix_sessoes_id_usuario']
+  }
+
+  checks {
+    `expira_em <= expira_maximo_em` [name: 'ck_sessoes_prazos']
+  }
+
+  Note: 'Uma por login; o token de acesso leva o id da sessão (sid)'
+}
+
+Table tokens_renovacao {
+  id integer [pk, increment]
+  id_sessao integer [not null, ref: > sessoes.id, note: 'ON DELETE CASCADE']
+  hash varchar(64) [not null, unique, note: 'SHA-256 do token; o token em si não é guardado']
+  criado_em timestamptz [not null, default: `now()`]
+  usado_em timestamptz [note: 'Preenchido na renovação; usar de novo fecha a sessão']
+
+  indexes {
+    id_sessao [name: 'ix_tokens_renovacao_id_sessao']
+  }
+}
+
 Table veiculos {
   id integer [pk, increment]
   id_usuario integer [not null, ref: > usuarios.id]
