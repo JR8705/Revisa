@@ -7,12 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import (
     String,
-    column,
     delete,
     func,
     literal,
     select,
-    table,
     update,
 )
 from sqlalchemy.exc import IntegrityError
@@ -112,7 +110,6 @@ from api.seguranca import (
 
 HASH_FALSO = gerar_hash("qualquer-coisa")
 MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
-ALERTAS_ANTIGOS = table("alertas", column("id_orcamento"), column("id_item"))
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
 Limite = Annotated[
     int,
@@ -660,13 +657,6 @@ def apagar_dados_da_conta(session, id_usuario):
     orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
     session.execute(orcamentos.with_for_update())
 
-    itens = select(ItemOrcamento.id).where(ItemOrcamento.id_orcamento.in_(orcamentos))
-    session.execute(
-        delete(ALERTAS_ANTIGOS).where(
-            ALERTAS_ANTIGOS.c.id_orcamento.in_(orcamentos)
-            | ALERTAS_ANTIGOS.c.id_item.in_(itens)
-        )
-    )
     session.execute(delete(Manutencao).where(Manutencao.id_orcamento.in_(orcamentos)))
     session.execute(
         delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
