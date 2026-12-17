@@ -3,6 +3,7 @@ import time
 
 from api.config import (
     JANELA_CADASTRO,
+    JANELA_EXCLUSAO,
     JANELA_LOGIN,
     JANELA_RENOVACAO,
     PROXIES_CONFIAVEIS,
@@ -10,7 +11,7 @@ from api.config import (
 from api.registros import avisar_limite
 from api.regras import espera_em_segundos, ip_do_pedido, tentativas_recentes
 
-JANELA_MAXIMA = max(JANELA_LOGIN, JANELA_CADASTRO, JANELA_RENOVACAO)
+JANELA_MAXIMA = max(JANELA_LOGIN, JANELA_CADASTRO, JANELA_RENOVACAO, JANELA_EXCLUSAO)
 VARRER_A_CADA = 1000
 HASHES_SIMULTANEOS = 2
 
