@@ -143,9 +143,7 @@ Já funcionam: `MAO_OBRA_ALTA`, `ITEM_DUPLICADO`, `VALOR_ZERADO`, `PRECO_ACIMA_M
 
 ## Modelo de dados
 
-![Diagrama do banco de dados](database/diagrama.png)
-
-O diagrama é do modelo original: ainda mostra a tabela `alertas` (removida) e não mostra as mudanças das migrações (por exemplo `sessoes`, `tokens_renovacao` e `oficinas.id_usuario`). A fonte atual é o `database/modelo.dbml`.
+O diagrama do banco está em [`database/modelo.dbml`](database/modelo.dbml), escrito em DBML e atualizado junto com cada migração. Para ver o desenho, abra o [dbdiagram.io](https://dbdiagram.io/d) e cole o conteúdo do arquivo no editor: o diagrama é gerado na hora, sempre igual ao modelo atual.
 
 | Tabela | Função |
 |---|---|
@@ -1354,7 +1352,7 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Dado apagado ainda nos backups | o histórico de restauração do Neon guarda o banco por alguns dias; uma conta apagada continua lá até esse prazo vencer | aceito; citar na política de privacidade |
 | Sem limite de quantos registros uma conta cria | a paginação deixa cada leitura barata, mas uma conta ainda pode criar milhares de veículos, oficinas e orçamentos | limite por conta, antes de ter usuários reais |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
-| Diagrama do banco desatualizado | o `database/diagrama.png` é do modelo original (mostra `alertas` e não mostra as mudanças das migrações); o `modelo.dbml` está atualizado | gerar a imagem de novo no dbdiagram.io |
+| Imagem antiga do diagrama | o `database/diagrama.png` continua no repositório, mas é do modelo original (mostra `alertas`, não mostra as mudanças das migrações) e saiu do README; o diagrama atual vem do `modelo.dbml` | depois do frontend |
 | Categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `catalogo.sql` e das migrações) | quando o produto pedir |
 | Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
 | "Mesmo carro" pelo texto digitado | `Gol` e `Gol G5` não se juntam; o ano não entra | catálogo de modelos (tabela FIPE) |
@@ -1423,7 +1421,7 @@ database/
  ├── catalogo.sql    catálogo do banco de produção (categorias e faixas de preço)
  ├── queries.sql     consultas de validação com o resultado esperado
  ├── modelo.dbml     código-fonte do diagrama (dbdiagram.io)
- └── diagrama.png    diagrama do banco
+ └── diagrama.png    diagrama do modelo original (desatualizado; o atual vem do modelo.dbml)
 
 api/
  ├── main.py         aplicação FastAPI, rotas e as dependências sessao_atual e usuario_atual
