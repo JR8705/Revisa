@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 927 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 971 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -29,7 +29,7 @@ Cada item tem teste automatizado; os detalhes (cenário de ataque, defesa e a pr
 - **JWT** assinado com segredo lido do ambiente; a API não sobe sem ele ou com ele curto demais. Os testes cobrem 16 formas de token forjado.
 - **Sessão com renovação e logout:** token de acesso de 15 minutos e token de renovação com rotação; reusar um token de renovação já trocado fecha a sessão (sinal de cópia). O banco guarda só o hash SHA-256 do token. O logout derruba na hora até o token de acesso daquela sessão.
 - **Isolamento entre usuários:** o dono dos dados entra no `WHERE` de toda consulta, inclusive nos recursos aninhados (orçamento → veículo → usuário). Recurso de outro usuário responde 404, como se não existisse. Testado contra IDOR direto, aninhado e lateral.
-- **Limite de tentativas** no login (por e-mail e por IP) e no cadastro, com 429 e `Retry-After`. Um teste de rajada achou uma corrida (30 logins simultâneos passavam pelo limite de 5); a correção checa e registra na mesma trava.
+- **Limite de tentativas** no login (por e-mail e por IP), no cadastro e na exclusão da conta (por conta), com 429 e `Retry-After`. Um teste de rajada achou uma corrida (30 logins simultâneos passavam pelo limite de 5); a correção checa e registra na mesma trava.
 - **Concorrência:** aprovar e recusar o mesmo orçamento ao mesmo tempo é serializado com trava de linha (`SELECT ... FOR UPDATE`).
 - **Validação de entrada:** schemas com `extra="forbid"`; byte nulo, `Infinity` e ids acima do limite do `INTEGER` viram 422, nunca 500 (achados por fuzzing e corrigidos). As listagens são paginadas com teto de 100 itens por página.
 - **Privacidade na comparação com a comunidade:** só valores agregados (mediana), com no mínimo 5 usuários diferentes, contando só contas com mais de 30 dias.
@@ -59,6 +59,7 @@ flowchart LR
 4. Clique em **Authorize**, cole só o token (sem a palavra `Bearer`) e confirme.
 5. `POST /oficinas`: crie a sua oficina primeiro (só o `nome` é obrigatório); cada usuário tem as próprias oficinas. Depois `POST /veiculos` → `POST /veiculos/{id_veiculo}/orcamentos` (use o `id` da sua oficina) → `POST .../itens` (os ids de categoria vêm de `GET /categorias`) → `GET .../alertas`. Experimente lançar o mesmo item duas vezes ou mão de obra alta. `GET /veiculos`, `GET /veiculos/{id_veiculo}/orcamentos` e `GET /oficinas` listam o que é seu, 50 por página (`limite` e `deslocamento` mudam a página); `GET /usuarios/me` mostra a sua conta.
 6. Para ver o isolamento: crie uma segunda conta, faça login com ela e tente ler o veículo da primeira. A resposta é 404.
+7. No fim, `DELETE /usuarios/me` com `{"senha": "<a sua senha>"}` apaga a conta e tudo o que ela tem.
 
 ## Como rodar localmente
 
@@ -89,7 +90,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 927 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 971 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -462,6 +463,37 @@ Regras da sessão:
 - **422 na renovação é erro do app** (token fora do formato), não do usuário.
 - **Logout:** chamar `POST /logout` com o token de acesso. Se der 401 porque o token de acesso venceu, renovar e repetir o logout com o token novo; só então apagar os dois tokens do aparelho. Se a renovação também falhar, a sessão já está fechada no servidor. Apagar os tokens sem fechar a sessão deixa ela aberta por até 30 dias para quem tiver uma cópia do token de renovação.
 
+### Excluir a conta
+
+`DELETE /usuarios/me`, com o token de acesso e a senha no corpo, apaga a conta e **tudo o que ela tem**: veículos, oficinas, orçamentos, itens, manutenções e sessões. A exclusão é imediata e definitiva (decisão D4): não há prazo de arrependimento nem como desfazer pela API.
+
+```json
+{"senha": "senhaSegura123"}
+```
+
+Respostas observadas:
+
+| Requisição | Status | Resultado |
+|---|---|---|
+| Token válido e senha certa | 204 | conta e dados apagados numa transação só; todo token da conta (de qualquer sessão) para na hora; o e-mail fica livre para um cadastro novo |
+| Senha errada | 403 | `Senha incorreta.`; nada é apagado. É 403, e não 401, para o app não confundir com token vencido |
+| Sexta tentativa em 15 minutos na mesma conta | 429 | `Retry-After`; a senha nem é conferida, e nem a certa passa durante o bloqueio |
+| Sem token, token forjado, de sessão fechada ou de conta já apagada | 401 | `Token inválido.` (ou `Not authenticated` sem o cabeçalho) |
+| Corpo vazio, senha nula, número, senha acima de 128 caracteres ou campo extra | 422 | erro de validação, sem ecoar a senha |
+| Falha do banco no meio da exclusão | 409 | `Não foi possível apagar a conta agora. Tente de novo.`; nada é apagado |
+
+Decisões:
+
+- **Senha de novo, mesmo com token:** um token copiado (celular destravado, aparelho compartilhado) não basta para destruir a conta.
+- **Limite por conta, não por IP:** 5 tentativas a cada 15 minutos para cada conta (decisão D3). Quem roubou o token não consegue testar senhas em volume por essa rota.
+- **Tudo numa transação, com trava de linha:** a exclusão trava o usuário, os veículos e os orçamentos dele (`SELECT ... FOR UPDATE`) antes de apagar. Um cadastro de veículo, orçamento ou item da mesma conta que chegue no meio espera a exclusão terminar e depois recebe 404 ou 422, em vez de deixar um registro órfão ou derrubar a exclusão.
+- **Login durante a exclusão:** se a senha conferiu no exato momento em que a conta estava sendo apagada, o login responde 401, e não 500.
+- **Sem migração:** a ordem de exclusão (manutenções e itens antes dos orçamentos, orçamentos antes dos veículos) fica na rota; as chaves estrangeiras continuam sem `ON DELETE CASCADE`, então apagar um veículo com orçamento pela rota de veículos continua dando 409. Só as sessões e os tokens de renovação vão por cascata, como já era.
+- **Criar orçamento trava o veículo primeiro:** a consulta do veículo usa `FOR KEY SHARE`, para a ordem das travas (veículo, depois oficina) ser sempre a mesma da exclusão e as duas não ficarem esperando uma pela outra.
+- **A tabela `alertas` antiga** (sem uso, sai na Fase 5) também é limpa (pelo orçamento ou pelo item da conta), para uma linha esquecida nela não travar a exclusão.
+
+**Para o app.** Peça a senha numa tela de confirmação. No 204, apague os dois tokens do aparelho e volte para a tela inicial. No 403, mostre "senha incorreta" sem deslogar; no 401, siga o fluxo normal de renovação e repita.
+
 ### Limite de tentativas
 
 Login e cadastro contam as tentativas e respondem **429** com o cabeçalho `Retry-After` (segundos até liberar) quando o limite estoura.
@@ -471,6 +503,7 @@ Login e cadastro contam as tentativas e respondem **429** com o cabeçalho `Retr
 | `POST /login` | falhas por e-mail | 5 a cada 15 minutos |
 | `POST /login` | falhas por IP | 20 a cada 15 minutos |
 | `POST /usuarios` | toda tentativa por IP | 5 por hora |
+| `DELETE /usuarios/me` | toda tentativa por conta | 5 a cada 15 minutos |
 
 ```
 pedido → tentar (checa e registra na mesma trava) → bloqueado: 429, sem conferir a senha
@@ -998,6 +1031,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 |---|---|
 | `test_regras.py`, `test_schemas.py` | funções puras e schemas, sem banco |
 | `test_auth.py` | token, login (mensagem e tempo iguais nos dois erros), 16 formas de token forjado e `GET /usuarios/me` |
+| `test_exclusao_conta.py` | exclusão da conta: todos os dados apagados (conferidos tabela por tabela), conta vizinha intacta, senha errada, limite por conta (429 sem conferir a senha), corpo inválido, tokens forjados, sessão fechada, e as corridas com cadastro de veículo, orçamento, item e login no meio da exclusão |
 | `test_sessoes.py` | sessão: login guarda só o hash, rotação, reuso que fecha a sessão, logout imediato sem derrubar outras sessões, sessão de outro usuário no token, prazos (sem uso e teto), usuário apagado, limite de 10 sessões, rajada de renovação, corpo inválido e limite por IP |
 | `test_veiculos.py` | CRUD e listagem, dono dos dados (IDOR), injeção, campos gigantes, valores quebrados, 409 ao apagar veículo com orçamento |
 | `test_orcamentos.py` | criar, listar e consultar orçamento, adicionar item, IDOR aninhado, oficina de outro usuário ou sem dono, total da lista igual ao do detalhe, consultas que não crescem com o número de orçamentos |
@@ -1250,6 +1284,9 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Manutenção não atualiza o `km_atual` do veículo | o km do serviço fica só na manutenção | revisar com o app |
 | `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções | usa a data e o km do orçamento, não os do serviço feito | etapa própria |
 | Paginação por deslocamento | se um item entra ou sai entre uma página e outra, a página seguinte repete ou pula um item; o app recarrega do começo depois de cadastrar ou apagar. Com o teto de 10 000 no `deslocamento`, uma lista acima de 10 100 itens não é lida até o fim | paginação por cursor, se as listas crescerem |
+| Alterar veículo no instante em que ele é apagado | hipótese da revisão, não executada: o `PATCH /veiculos/{id}` lê o veículo sem trava; se a exclusão do veículo (ou da conta) terminar antes do `UPDATE`, o SQLAlchemy levanta `StaleDataError`, que vira 500. Já existia contra `DELETE /veiculos` | travar o veículo na leitura do `PATCH` (item próprio) |
+| Exclusão sem volta e sem cópia | a conta some na hora; não há prazo de arrependimento nem exportação dos dados antes (portabilidade da LGPD) | exportação, quando o produto pedir |
+| Dado apagado ainda nos backups | o histórico de restauração do Neon guarda o banco por alguns dias; uma conta apagada continua lá até esse prazo vencer | aceito; citar na política de privacidade |
 | Sem limite de quantos registros uma conta cria | a paginação deixa cada leitura barata, mas uma conta ainda pode criar milhares de veículos, oficinas e orçamentos | limite por conta, antes de ter usuários reais |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
 | Categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `catalogo.sql` e das migrações) | quando o produto pedir |
@@ -1378,6 +1415,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] API: oficinas privadas por usuário, listagens (veículos, orçamentos com total, oficinas), `GET /usuarios/me` e 401/404/409 no `/openapi.json`
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
 - [x] Paginação nas listagens (`limite` e `deslocamento`)
+- [x] Exclusão da conta (`DELETE /usuarios/me`): senha no corpo, limite por conta, todos os dados numa transação
 - [ ] Upload do orçamento e extração automática dos itens por IA (planejada)
 - [x] Rota `/` de status (nome e versão da API)
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)

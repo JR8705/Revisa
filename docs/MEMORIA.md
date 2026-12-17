@@ -13,11 +13,19 @@
 
 ## Limite de tentativas
 
+- **Fato (17/12/2026):** a exclusão de conta conta por conta (`("exclusao-conta", id_usuario)`, 5 em 15 minutos), registrada na entrada como as outras; o 429 sai antes do argon2. Toda janela nova entra no `JANELA_MAXIMA` de `api/limite.py`, senão a varredura apaga momentos ainda válidos.
+- **Armadilha:** a fixture `limite_folgado` (`tests/conftest.py`) sobe todo limite de `api.main` para 10 000; limite novo precisa entrar na lista dela, e o teste do limite baixa de volta com `monkeypatch`.
+
 ## Posse de dados (IDOR)
 
 - **Fato:** o dono do orçamento e da manutenção vem do veículo. Toda rota de orçamento passa por `buscar_orcamento_do_usuario` (`api/main.py`), que amarra orçamento, veículo da URL e dono numa consulta só.
 - **Fato:** listagem de veículo alheio devolve 404, não lista vazia (lista vazia confirmaria que o veículo existe). Padrão em `get_manutencoes`.
 - **Fato:** consultas internas filtram pelo objeto já validado (`orcamento.id_veiculo`, `veiculo.id`), nunca pelo id da URL.
+- **Fato (17/12/2026):** `DELETE /usuarios/me` apaga a conta sem migração (`apagar_dados_da_conta`, `api/main.py`). Ordem das travas: usuário (`FOR UPDATE`) → veículos → orçamentos; depois apaga alertas antigos → manutenções → itens → orçamentos → veículos → oficinas → usuário (sessões e tokens por `CASCADE`). Cada trava tem um teste de corrida em `test_exclusao_conta.py` que dá 409 sem ela (cadastro concorrente comitado entre o `DELETE` dos filhos e o do pai quebra a chave estrangeira).
+- **Fato (17/12/2026):** os gatilhos de chave estrangeira disparam pelo nome (`RI_ConstraintTrigger_c_<oid>`), então a ordem em que o `INSERT` de orçamento trava veículo e oficina depende da ordem de criação das FKs (no `bdrevisa_teste`: veículo antes; no Neon não foi consultado). Para não depender disso, `orcamento_criar` trava o veículo já na consulta (`FOR KEY SHARE`); a exclusão trava o veículo antes de apagar a oficina, e a ordem fica igual dos dois lados (achado da revisão independente, teste `test_orcamento_trava_o_veiculo_antes_da_oficina`).
+- **Armadilha (Fase 5):** `apagar_dados_da_conta` apaga da tabela `alertas` por uma `table()` leve (`ALERTAS_ANTIGOS`). Quando a migração tirar a tabela, esse trecho e o `ALERTAS` de `test_exclusao_conta.py` saem no mesmo PR, senão toda exclusão de conta vira 500.
+- **Armadilha (17/12/2026):** mutação que tira o filtro de dono de um `DELETE` pode **comitar** e apagar o seed do `bdrevisa_teste` (aconteceu com "orçamentos de qualquer veículo": sem pais bloqueando, apagou 14 orçamentos, 61 itens e 7 manutenções). Recriar o banco de teste do `schema.sql` + `seed.sql` num banco novo e trocar o nome; mutação de filtro de dono só onde a chave estrangeira garante o `rollback`.
+- **Armadilha (17/12/2026):** com a exclusão de conta, o login pode conferir a senha de uma conta que some antes de abrir a sessão; `abrir_sessao` devolve `None` e o login responde 401 (antes, `IntegrityError` → 500).
 - **Fato (16/12/2026):** oficina tem dono (`oficinas.id_usuario`). O `POST` de orçamento busca a oficina com id **e** dono no mesmo `WHERE` e grava `oficina.id`; alheia, sem dono e inexistente dão o mesmo 422. Ordem 404 (veículo) → 422 (oficina).
 - **Fato:** oficina sem dono (`id_usuario` nulo) nunca casa com o token, então fica fora da lista e de orçamento novo sem precisar apagar nada. Orçamentos antigos ligados a ela continuam funcionando (`TestOrcamentoComOficinaSemDono`).
 
