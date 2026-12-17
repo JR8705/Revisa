@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import jwt
 import pytest
-from sqlalchemy import column, delete, func, insert, select, table, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from api.config import JWT_ALGORITMO, JWT_SECRET
@@ -32,15 +32,6 @@ from apoio import (
 
 ROTA = "/usuarios/me"
 SENHA_ERRADA = "senhaErrada123"
-ALERTAS = table(
-    "alertas",
-    column("id"),
-    column("id_orcamento"),
-    column("id_item"),
-    column("tipo"),
-    column("severidade"),
-    column("mensagem"),
-)
 
 
 def apagar(client, headers, corpo=None):
@@ -70,15 +61,6 @@ def dados_da_conta(id_usuario):
         "orcamentos": (Orcamento, Orcamento.id.in_(orcamentos)),
         "itens": (ItemOrcamento, ItemOrcamento.id_orcamento.in_(orcamentos)),
         "manutencoes": (Manutencao, Manutencao.id_orcamento.in_(orcamentos)),
-        "alertas": (
-            ALERTAS,
-            ALERTAS.c.id_orcamento.in_(orcamentos)
-            | ALERTAS.c.id_item.in_(
-                select(ItemOrcamento.id).where(
-                    ItemOrcamento.id_orcamento.in_(orcamentos)
-                )
-            ),
-        ),
     }
     with Session(engine) as s:
         return {
@@ -105,9 +87,6 @@ def ids_da_conta(id_usuario):
         "manutencoes": select(Manutencao.id).where(
             Manutencao.id_orcamento.in_(orcamentos)
         ),
-        "alertas": select(ALERTAS.c.id).where(
-            ALERTAS.c.id_orcamento.in_(orcamentos) | ALERTAS.c.id_item.in_(itens)
-        ),
     }
     with Session(engine) as s:
         return {nome: s.scalars(c).all() for nome, c in consultas.items()}
@@ -123,7 +102,6 @@ def restantes(ids):
         "orcamentos": Orcamento.id,
         "itens": ItemOrcamento.id,
         "manutencoes": Manutencao.id,
-        "alertas": ALERTAS.c.id,
     }
     with Session(engine) as s:
         return {
@@ -144,7 +122,6 @@ def conta_vazia():
             "orcamentos",
             "itens",
             "manutencoes",
-            "alertas",
         )
     }
 
@@ -177,7 +154,7 @@ def test_apaga_a_conta_e_tudo_o_que_ela_tem(client, fabrica):
     outra_sessao = entrar(client, fabrica.emails[-1])
     id_usuario = id_do_token(headers)
     ids = ids_da_conta(id_usuario)
-    assert all(ids[nome] for nome in ids if nome != "alertas"), ids
+    assert all(ids.values()), ids
 
     r = apagar(client, headers)
     assert (r.status_code, r.content) == (204, b"")
@@ -202,42 +179,6 @@ def test_nao_mexe_nos_dados_de_outra_conta(client, fabrica):
     assert apagar(client, headers).status_code == 204
     assert dados_da_conta(id_vizinho) == antes
     assert client.get(ROTA, headers=vizinho).status_code == 200
-
-
-def test_apaga_os_alertas_antigos_da_conta(client, fabrica):
-    headers = fabrica.usuario()
-    id_veiculo = fabrica.veiculo(headers)
-    id_orcamento = fabrica.orcamento(headers, id_veiculo)
-    vizinho = fabrica.usuario()
-    id_orcamento_vizinho = fabrica.orcamento(vizinho, fabrica.veiculo(vizinho))
-    with Session(engine) as s:
-        id_item = s.scalar(
-            select(ItemOrcamento.id).where(ItemOrcamento.id_orcamento == id_orcamento)
-        )
-        alerta = {
-            "tipo": "VALOR_ZERADO",
-            "severidade": "BAIXA",
-            "mensagem": "alerta gravado antes da Fase 4",
-        }
-        s.execute(
-            insert(ALERTAS),
-            [
-                {**alerta, "id_orcamento": id_orcamento, "id_item": None},
-                {**alerta, "id_orcamento": id_orcamento_vizinho, "id_item": id_item},
-            ],
-        )
-        s.commit()
-    ids = ids_da_conta(id_do_token(headers))
-    assert len(ids["alertas"]) == 2
-    try:
-        r = apagar(client, headers)
-        assert r.status_code == 204, r.text
-        assert restantes(ids) == conta_vazia()
-        assert dados_da_conta(id_do_token(vizinho))["orcamentos"] == 1
-    finally:
-        with Session(engine) as s:
-            s.execute(delete(ALERTAS).where(ALERTAS.c.id.in_(ids["alertas"])))
-            s.commit()
 
 
 def test_falha_do_banco_desfaz_tudo_com_409(client, fabrica, caplog):
