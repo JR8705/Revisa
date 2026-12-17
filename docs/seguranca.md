@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (837 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (927 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -50,6 +50,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Dono no `WHERE` (IDOR aninhado) | testes de posse; a mutação que remove a defesa derruba 6 testes |
 | Consulta interna pelo objeto validado (IDOR lateral) | teste do vazamento; a mutação derruba 17 testes |
 | Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
+| Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Comparação com a comunidade só agregada (mínimo de 5 usuários, mediana, um valor por usuário, dono fora) | 21 mutações medidas; 20 derrubam testes (ver "Comparação com a comunidade") |
 | `PROXIES_CONFIAVEIS=3` | medido em produção com e sem `X-Forwarded-For` forjado |
@@ -269,6 +270,41 @@ O `<=` é esperado: o teste não consegue criar uma conta com exatamente 30 dias
 A última linha é esperada no banco local: a ordenação padrão dele já põe `Ábaco` antes de `auto` e de `Oficina`, então tirar a collation não muda o resultado. A collation explícita fica para o resultado não depender da configuração do banco (com a ordenação `C`, `Oficina` viria antes de `auto` e `Ábaco` por último), como em `GET /categorias`.
 
 **Lixo no banco durante as mutações.** Na primeira rodada, dois testes deixaram linhas quando a defesa estava quebrada: o 201 inesperado gravou um orçamento que ninguém apagava e contaminou as mutações seguintes. Os testes passaram a apagar o que foi criado antes do `assert`, e a `fabrica` passou a registrar toda oficina que cria. Os números acima vêm da segunda rodada, num banco recriado, com a contagem de linhas conferida depois de cada mutação.
+
+### Paginação das listagens
+
+**Cenário.** As quatro listas (`GET /veiculos`, `GET /oficinas`, a de orçamentos e a de manutenções de um veículo) devolviam tudo de uma vez. Uma conta com milhares de registros deixaria cada leitura cara para o banco e para o celular. O atacante tentaria:
+
+1. **Pedir uma página gigante** (`limite=1000000`) ou um número que estoura o `INTEGER` (`limite=10**30`), para forçar uma leitura enorme ou um 500.
+2. **Pedir um deslocamento enorme**, que obriga o banco a percorrer e descartar milhões de linhas.
+3. **Mandar lixo** no parâmetro: texto, `1.5`, `Infinity`, byte nulo, zero, negativo.
+4. **Ver dados de outra pessoa** em alguma página, se o corte da página escapar do filtro do dono.
+
+**O que foi feito.** `test_paginacao.py` (90 testes) roda as mesmas checagens nas quatro listas: as páginas juntas são iguais à lista completa, sem repetir nem pular; o fim da lista dá lista vazia; o padrão é 50; `limite=1` e o teto (100 itens, deslocamento de 10 000) são aceitos; nenhuma página traz id de outro usuário; na lista de orçamentos, o total de cada um é igual ao do detalhe; oficinas com o mesmo nome saem na ordem do `id`. Dezesseis valores inválidos dão 422, sem ecoar o valor, em cada lista; com o parâmetro repetido, vale o último (`?limite=500&limite=1` devolve 1 item; `?limite=1&limite=500` dá 422).
+
+**Defesa.**
+
+- `limite` (1 a 100, padrão 50) e `deslocamento` (0 a 10 000) são validados antes da consulta da lista (a sessão do token é conferida antes); fora da faixa é 422. Parâmetro repetido vale pelo último, também validado, então não há como passar do teto.
+- O corte (`LIMIT`/`OFFSET`) entra na mesma consulta que já filtra pelo dono; nas rotas aninhadas, depois de o veículo ser buscado com o dono (404 igual ao de inexistente).
+- Toda ordem tem desempate pelo `id`, para a página seguinte começar exatamente onde a anterior parou.
+- Na lista de orçamentos, a página é cortada numa subconsulta só de orçamentos, **antes** de juntar os itens; cortar depois cortaria linhas de item, e um orçamento com muitos itens encheria a página sozinho, com total errado.
+
+**Garantia.** Mutações medidas em 17/12/2026, rodando `test_paginacao.py`, `test_veiculos.py`, `test_oficinas.py`, `test_orcamentos.py` e `test_manutencoes.py`:
+
+| Mutação | Testes que caem |
+|---|---|
+| `GET /veiculos` sem `limite` / sem `deslocamento` | 4 / 4 |
+| `GET /oficinas` sem `limite` / sem `deslocamento` | 4 / 4 |
+| `GET /oficinas` sem o desempate pelo `id` | 1 |
+| Orçamentos cortados depois de juntar os itens | 3 |
+| Orçamentos: página cortada sem a ordem por data | 1 |
+| Orçamentos sem `limite` / sem `deslocamento` | 4 / 3 |
+| Manutenções sem `limite` / sem `deslocamento` | 2 / 3 |
+| `limite` sem teto / aceitando zero | 12 / 4 |
+| `deslocamento` sem teto / aceitando negativo | 4 / 4 |
+| Padrão de 100 em vez de 50 | 2 |
+
+Na primeira rodada, duas mutações passaram: o desempate (nenhum teste tinha nomes repetidos) e o padrão (o teste lia o valor do próprio `config.py` e mudava junto com ele). Os testes passaram a fixar os números documentados (50, 100 e 10 000) e ganharam o caso de oficinas com o mesmo nome; as duas foram medidas de novo e caem. A revisão independente pediu a mutação "orçamentos sem `limite`", medida depois com os testes finais.
 
 ### O que não é IDOR
 
@@ -680,7 +716,8 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 Sem limite de itens por orçamento | um orçamento com milhares de itens deixa a rota de alertas cara (negação de serviço por um usuário autenticado) | antes de ter usuários reais |
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
 | 🟡 429 fora do `/openapi.json` | 401, 404 e 409 estão documentados desde 16/12/2026; o 429 ainda não, e o fuzzing não confere se o código de status está documentado | documentar o 429 e ligar a checagem no fuzzing |
-| 🟡 Sem limite de oficinas, veículos e orçamentos por conta, e listas sem paginação | um usuário autenticado pode criar milhares de linhas e deixar as próprias listas caras (negação de serviço contra si mesmo e carga no banco) | paginação e limite por conta, antes de ter usuários reais |
+| 🟡 Sem limite de oficinas, veículos e orçamentos por conta | as listas são paginadas desde 17/12/2026, mas um usuário autenticado ainda pode criar milhares de linhas (carga no banco) | limite por conta, antes de ter usuários reais |
+| 🟡 Paginação por deslocamento | um item que entra ou sai entre duas páginas faz a seguinte repetir ou pular um item; acima de 10 100 itens, o fim da lista não é alcançado | paginação por cursor, se as listas crescerem |
 | 🟡 Mensagem do alerta repete o texto digitado | se uma tela futura mostrar a mensagem sem escapar, um `<script>` gravado na descrição roda no navegador (XSS armazenado). A API devolve JSON e não executa nada | regra para o front-end: nunca inserir a mensagem como HTML |
 | 🟡 Contas falsas na comparação com a comunidade | com 4 contas, a mediana revela o valor exato que um 5º usuário pagou (sem nome, oficina nem data); com 5, o atacante define a referência de um carro sem usuários reais; acompanhar a mediana quando a contagem muda dá uma ideia aproximada do valor de quem entrou. O cadastro só é limitado por IP | só contam contas com mais de 30 dias (06/12/2026); arredondar a mediana segue em aberto |
 | 🟡 Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta; com muitos orçamentos a rota fica cara | coluna normalizada e índice quando o volume crescer |
@@ -693,7 +730,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 837 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 927 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -702,6 +739,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 |---|---|
 | IDOR aninhado e lateral | `test_orcamentos.py`, `test_aprovacao.py`, `test_alertas_api.py`, `test_veiculos.py`, `test_manutencoes.py` |
 | Oficinas privadas e listagens | `test_oficinas.py`, `test_orcamentos.py`, `test_veiculos.py`, `test_auth.py`, `test_seed.py` |
+| Paginação das listagens | `test_paginacao.py` |
 | Histórico de manutenções (posse, uma por orçamento, rajada) | `test_manutencoes.py`, `test_seed.py` |
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
