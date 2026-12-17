@@ -77,6 +77,7 @@ from api.schemas import (
     ComparacaoItemResposta,
     ContaApagar,
     ErroResposta,
+    ItemOrcamentoAtualizar,
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
     LoginEntrada,
@@ -84,11 +85,11 @@ from api.schemas import (
     ManutencaoResposta,
     OficinaCriar,
     OficinaResposta,
+    OrcamentoAtualizar,
     OrcamentoCriar,
     OrcamentoDetalheResposta,
     OrcamentoResposta,
     OrcamentoResumoResposta,
-    OrcamentoStatusAtualizar,
     RenovacaoEntrada,
     StatusResposta,
     Texto,
@@ -110,6 +111,7 @@ from api.seguranca import (
 
 HASH_FALSO = gerar_hash("qualquer-coisa")
 MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
+MSG_ORCAMENTO_DECIDIDO = "Não é possível alterar este orçamento."
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
 Limite = Annotated[
     int,
@@ -959,9 +961,7 @@ def item_criar(
             raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
 
         if orcamento.status != StatusOrcamentoEnum.PENDENTE:
-            raise HTTPException(
-                status_code=409, detail="Não é possível alterar este orçamento."
-            )
+            raise HTTPException(status_code=409, detail=MSG_ORCAMENTO_DECIDIDO)
 
         categoria = session.get(CategoriaItem, item_dados.id_categoria)
         if not categoria:
@@ -987,10 +987,10 @@ def item_criar(
     response_model=OrcamentoResposta,
     responses=erros(401, 404, 409),
 )
-def status_alterar(
+def orcamento_alterar(
     id_veiculo: IdCaminho,
     id_orcamento: IdCaminho,
-    dados_orcamento: OrcamentoStatusAtualizar,
+    dados_orcamento: OrcamentoAtualizar,
     id_usuario_validado: IdUsuario,
 ):
 
@@ -1002,12 +1002,13 @@ def status_alterar(
         if not orcamento:
             raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
 
-        if not transicao_valida(orcamento.status, dados_orcamento.status):
-            raise HTTPException(
-                status_code=409,
-                detail="Não é possível alterar este orçamento.",
-            )
-        if dados_orcamento.status == StatusOrcamentoEnum.APROVADO:
+        campos = dados_orcamento.model_dump(exclude_unset=True)
+        novo_status = campos.pop("status", None)
+
+        if not transicao_valida(orcamento.status, novo_status):
+            raise HTTPException(status_code=409, detail=MSG_ORCAMENTO_DECIDIDO)
+
+        if novo_status == StatusOrcamentoEnum.APROVADO:
             tem_item = session.scalars(
                 select(ItemOrcamento)
                 .where(ItemOrcamento.id_orcamento == orcamento.id)
@@ -1015,15 +1016,176 @@ def status_alterar(
             ).first()
 
             if not tem_item:
-                raise HTTPException(
-                    status_code=409, detail="Não é possível alterar este orçamento."
+                raise HTTPException(status_code=409, detail=MSG_ORCAMENTO_DECIDIDO)
+
+        if "id_oficina" in campos:
+            oficina = session.scalars(
+                select(Oficina).where(
+                    Oficina.id == campos.pop("id_oficina"),
+                    Oficina.id_usuario == id_usuario_validado,
                 )
+            ).first()
 
-        orcamento.status = dados_orcamento.status
+            if oficina is None:
+                raise erro_422("Oficina inválida.", "id_oficina")
 
-        session.commit()
+            orcamento.id_oficina = oficina.id
+
+        for campo, valor in campos.items():
+            setattr(orcamento, campo, valor)
+
+        if novo_status is not None:
+            orcamento.status = novo_status
+
+        try:
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("PATCH /orcamentos", e)
+            raise erro_422("Oficina inválida.", "id_oficina") from None
+
         session.refresh(orcamento)
         return orcamento
+
+
+@app.delete(
+    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}",
+    status_code=204,
+    responses=erros(401, 404, 409),
+)
+def orcamento_apagar(
+    id_veiculo: IdCaminho, id_orcamento: IdCaminho, id_usuario_validado: IdUsuario
+):
+
+    with Session(engine) as session:
+        orcamento = buscar_orcamento_do_usuario(
+            session, id_veiculo, id_orcamento, id_usuario_validado, travar=True
+        )
+
+        if not orcamento:
+            raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+
+        if orcamento.status != StatusOrcamentoEnum.PENDENTE:
+            raise HTTPException(status_code=409, detail=MSG_ORCAMENTO_DECIDIDO)
+
+        session.execute(
+            delete(ItemOrcamento).where(ItemOrcamento.id_orcamento == orcamento.id)
+        )
+        session.execute(delete(Orcamento).where(Orcamento.id == orcamento.id))
+
+        try:
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("DELETE /orcamentos", e)
+            raise HTTPException(
+                status_code=409, detail=MSG_ORCAMENTO_DECIDIDO
+            ) from None
+
+
+def buscar_item_do_orcamento(
+    session: Session, orcamento: Orcamento, id_item: int
+) -> ItemOrcamento | None:
+
+    return session.scalars(
+        select(ItemOrcamento).where(
+            ItemOrcamento.id == id_item, ItemOrcamento.id_orcamento == orcamento.id
+        )
+    ).first()
+
+
+@app.patch(
+    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens/{id_item}",
+    response_model=ItemOrcamentoResposta,
+    responses=erros(401, 404, 409),
+)
+def item_alterar(
+    id_veiculo: IdCaminho,
+    id_orcamento: IdCaminho,
+    id_item: IdCaminho,
+    item_dados: ItemOrcamentoAtualizar,
+    id_usuario: IdUsuario,
+):
+
+    with Session(engine) as session:
+        orcamento = buscar_orcamento_do_usuario(
+            session, id_veiculo, id_orcamento, id_usuario, travar=True
+        )
+
+        if not orcamento:
+            raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+
+        item = buscar_item_do_orcamento(session, orcamento, id_item)
+
+        if not item:
+            raise HTTPException(status_code=404, detail="Item não encontrado.")
+
+        if orcamento.status != StatusOrcamentoEnum.PENDENTE:
+            raise HTTPException(status_code=409, detail=MSG_ORCAMENTO_DECIDIDO)
+
+        campos = item_dados.model_dump(exclude_unset=True)
+
+        if "id_categoria" in campos and not session.get(
+            CategoriaItem, campos["id_categoria"]
+        ):
+            raise erro_422("Categoria inválida.", "id_categoria")
+
+        for campo, valor in campos.items():
+            setattr(item, campo, valor)
+
+        try:
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("PATCH /itens", e)
+            raise erro_422("Dados do item inválidos.") from None
+
+        session.refresh(item)
+        return item_resposta(item)
+
+
+@app.delete(
+    "/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens/{id_item}",
+    status_code=204,
+    responses=erros(401, 404, 409),
+)
+def item_apagar(
+    id_veiculo: IdCaminho,
+    id_orcamento: IdCaminho,
+    id_item: IdCaminho,
+    id_usuario: IdUsuario,
+):
+
+    with Session(engine) as session:
+        orcamento = buscar_orcamento_do_usuario(
+            session, id_veiculo, id_orcamento, id_usuario, travar=True
+        )
+
+        if not orcamento:
+            raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+
+        item = buscar_item_do_orcamento(session, orcamento, id_item)
+
+        if not item:
+            raise HTTPException(status_code=404, detail="Item não encontrado.")
+
+        if orcamento.status != StatusOrcamentoEnum.PENDENTE:
+            raise HTTPException(status_code=409, detail=MSG_ORCAMENTO_DECIDIDO)
+
+        session.execute(delete(ItemOrcamento).where(ItemOrcamento.id == item.id))
+
+        try:
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("DELETE /itens", e)
+            raise HTTPException(
+                status_code=409, detail=MSG_ORCAMENTO_DECIDIDO
+            ) from None
 
 
 @app.get(
