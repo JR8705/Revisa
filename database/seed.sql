@@ -5,7 +5,7 @@ BEGIN;
 
 -- ATENÇÃO: apaga todos os dados. Usar só no banco de desenvolvimento.
 TRUNCATE TABLE
-  alertas, manutencoes, itens_orcamento, precos_referencia,
+  manutencoes, itens_orcamento, precos_referencia,
   orcamentos, categorias_item, oficinas, veiculos, usuarios
 RESTART IDENTITY CASCADE;
 
@@ -233,22 +233,6 @@ INSERT INTO itens_orcamento (id, id_orcamento, id_categoria, descricao, tipo, qu
 (60, 14, 30, 'Teste de carga da bateria',           'MAO_OBRA', 1,     60.00),
 (61, 14, 25, 'Bateria 50Ah',                        'PECA',     1,    480.00);
 
--- DADOS: ALERTAS
-
-INSERT INTO alertas (id, id_orcamento, id_item, tipo, severidade, mensagem) VALUES
-(1,  3,  10,   'PRECO_ACIMA_MEDIA', 'ALTA',  'Kit correia R$ 690,00 — 64% acima do orçamento concorrente #2 (R$ 420,00).'),
-(2,  3,  11,   'PRECO_ACIMA_MEDIA', 'ALTA',  'Bomba d''água R$ 380,00 — 46% acima do orçamento concorrente #2 (R$ 260,00).'),
-(3,  3,  12,   'ITEM_DUPLICADO',    'ALTA',  'Bomba d''água lançada duas vezes (itens #11 e #12).'),
-(4,  3,  13,   'ITEM_GENERICO',     'MEDIA', '"Material diverso" sem especificação. Solicite a discriminação dos itens.'),
-(5,  5,  21,   'TROCA_RECENTE',     'ALTA',  'Óleo trocado há 2.200 km (orçamento #4, 35.000 km). Intervalo recomendado: 10.000 km.'),
-(6,  5,  22,   'TROCA_RECENTE',     'ALTA',  'Filtro de óleo trocado há 2.200 km (orçamento #4). Intervalo recomendado: 10.000 km.'),
-(7,  5,  NULL, 'MAO_OBRA_ALTA',     'MEDIA', 'Mão de obra representa 51% do valor total do orçamento.'),
-(8,  8,  32,   'PRECO_ACIMA_MEDIA', 'MEDIA', 'Kit embreagem R$ 980,00 — 15% acima do orçamento concorrente #9 (R$ 850,00).'),
-(9,  8,  34,   'CONSUMIVEL_CARO',   'BAIXA', 'Consumíveis de R$ 120,00 acima do esperado (até R$ 30,00).'),
-(10, 11, 47,   'PRECO_ACIMA_MEDIA', 'MEDIA', 'Bateria R$ 590,00 — 13% acima do teto de referência (R$ 520,00).'),
-(11, 11, 48,   'VALOR_ZERADO',      'ALTA',  'Item "Lâmpada farol H11 (par)" com valor R$ 0,00. Confirme se será fornecido pelo cliente.'),
-(12, 13, 57,   'PRECO_ACIMA_MEDIA', 'ALTA',  'Bico injetor diesel R$ 1.500,00 — 25% acima do teto de referência (R$ 1.200,00).');
-
 -- DADOS: MANUTENÇÕES (só de orçamentos APROVADOS)
 
 INSERT INTO manutencoes (id, id_orcamento, data, km, tipo, status) VALUES
@@ -275,8 +259,6 @@ SELECT setval(pg_get_serial_sequence('precos_referencia', 'id'), (SELECT MAX(id)
 SELECT setval(pg_get_serial_sequence('orcamentos',        'id'), (SELECT MAX(id) FROM orcamentos));
 
 SELECT setval(pg_get_serial_sequence('itens_orcamento',   'id'), (SELECT MAX(id) FROM itens_orcamento));
-
-SELECT setval(pg_get_serial_sequence('alertas',           'id'), (SELECT MAX(id) FROM alertas));
 
 SELECT setval(pg_get_serial_sequence('manutencoes',       'id'), (SELECT MAX(id) FROM manutencoes));
 

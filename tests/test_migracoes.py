@@ -41,6 +41,35 @@ def test_banco_e_migracao_usam_os_mesmos_nomes_na_oficina():
     assert "ix_oficinas_id_usuario" in indices
 
 
+def test_tabela_alertas_e_seus_tipos_nao_existem():
+    with engine.connect() as conexao:
+        tabela = conexao.scalar(text("SELECT to_regclass('alertas')"))
+        tipos = conexao.scalars(
+            text(
+                "SELECT typname FROM pg_type "
+                "WHERE typname IN ('tipo_alerta', 'severidade_alerta')"
+            )
+        ).all()
+    assert tabela is None
+    assert tipos == []
+
+
+def test_migracao_dos_alertas_recria_os_nomes_do_banco_antigo():
+    migracao = (
+        RAIZ / "alembic" / "versions" / "b7e3c1d9a5f2_remove_tabela_alertas.py"
+    ).read_text(encoding="utf-8")
+    nomes = (
+        "alertas_pkey",
+        "alertas_id_orcamento_fkey",
+        "alertas_id_item_fkey",
+        "alertas_id_orcamento_idx",
+        "tipo_alerta",
+        "severidade_alerta",
+    )
+    for nome in nomes:
+        assert f"'{nome}'" in migracao, nome
+
+
 def test_sessoes_com_nomes_da_migracao_e_cascata():
     migracao = (
         RAIZ / "alembic" / "versions" / "434945a6f06e_sessoes_e_tokens_de_renovacao.py"
