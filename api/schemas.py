@@ -250,6 +250,12 @@ class LoginEntrada(BaseModel):
     senha: str = Field(max_length=128)
 
 
+class ContaApagar(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    senha: str = Field(max_length=128)
+
+
 class RenovacaoEntrada(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

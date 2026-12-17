@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import jwt
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.orm import Session
 
 from api.config import JWT_ALGORITMO, JWT_SECRET
@@ -56,6 +56,22 @@ def apagar_usuario(headers):
     with Session(engine) as s:
         s.execute(delete(Usuario).where(Usuario.id == id_do_token(headers)))
         s.commit()
+
+
+def esperar_bloqueio():
+    with engine.connect() as conexao:
+        for _ in range(100):
+            esperando = conexao.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            conexao.rollback()
+            if esperando:
+                return True
+            time.sleep(0.05)
+    return False
 
 
 @contextmanager
