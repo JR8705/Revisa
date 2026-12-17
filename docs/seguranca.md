@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (740 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (837 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -33,6 +33,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 |---|---|---|---|---|
 | Rajada de 30 logins passava pelo limite de 5 (TOCTOU) e levava o processo a ~2 GB | 🔴 Alta | teste de rajada | checar e registrar na mesma trava + semáforo do argon2 | PR #8 |
 | Corrida aprovar × recusar: os dois pedidos venciam, e um item podia entrar num orçamento já aprovado | 🔴 Alta | red team da aprovação | trava da linha (`FOR UPDATE`) | 01/11/2026 |
+| Renovação × login que apaga sessão: travas em ordem oposta (deadlock → 500) | 🟠 Média (achado antes de publicar) | revisão independente, reproduzido por teste | sessão travada antes do token nos dois | Fase 3, antes do merge |
 | Byte nulo em campo de texto → 500 | 🟠 Média | fuzzing (Schemathesis) | tipo `Texto` | PR #4 |
 | `Infinity`/`NaN` cru no JSON → 500 | 🟠 Média | red team da aprovação | erro de validação sem ecoar a entrada | 01/11/2026 |
 | Id acima do limite do `INTEGER` → 500 | 🟠 Média | red team da aprovação | `IdCaminho` com teto | 01/11/2026 |
@@ -49,6 +50,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Dono no `WHERE` (IDOR aninhado) | testes de posse; a mutação que remove a defesa derruba 6 testes |
 | Consulta interna pelo objeto validado (IDOR lateral) | teste do vazamento; a mutação derruba 17 testes |
 | Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
+| Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Comparação com a comunidade só agregada (mínimo de 5 usuários, mediana, um valor por usuário, dono fora) | 21 mutações medidas; 20 derrubam testes (ver "Comparação com a comunidade") |
 | `PROXIES_CONFIAVEIS=3` | medido em produção com e sem `X-Forwarded-For` forjado |
 | Consulta parametrizada | sqlmap no nível máximo: não injetável |
@@ -573,6 +575,64 @@ O **Dependabot** abre PRs semanais com atualizações de bibliotecas e *actions*
 - Como o build atualiza os pacotes do sistema, a imagem depende do dia em que foi construída. A rede de segurança é o trivy, que varre a imagem final a cada build.
 - Os ganchos do pre-commit (ruff, gitleaks) não são atualizados pelo Dependabot.
 
+## Sessão: renovação com rotação e logout
+
+**Cenário.** Até a Fase 2, o login devolvia só um token de 30 minutos e não havia logout: um token copiado (celular perdido, log de proxy, aparelho compartilhado) valia até expirar, e sair do app não derrubava nada no servidor. Com o token de renovação, que dura semanas, o risco cresce. O atacante tentaria:
+
+1. **Usar um token de renovação copiado** para manter a sessão aberta por tempo indefinido, em paralelo com o dono.
+2. **Disparar duas renovações ao mesmo tempo** com o mesmo token, para ganhar um par de tokens próprio sem ser notado.
+3. **Ler o banco** (backup vazado, injeção futura) e usar os tokens guardados lá.
+4. **Continuar usando o token de acesso depois do logout** do dono.
+5. **Montar um token com o `sid` de outra pessoa**, caso consiga assinar (segredo vazado), ou com o `sid` em outro formato.
+6. **Adivinhar tokens de renovação** em volume, pela rota pública de renovação.
+7. **Abrir sessões sem fim** com a senha certa, para encher a tabela.
+
+**O que foi feito.** Migração `434945a6f06e` com as tabelas `sessoes` e `tokens_renovacao`, as rotas `POST /login/renovar` e `POST /logout`, e 49 testes em `test_sessoes.py`, que conferem o banco depois de cada resposta (sessão revogada, token marcado como usado, hash gravado, sessões apagadas). Os tokens forjados de `test_auth.py` passaram de 11 para 16 (sem `sid`, `sid` em texto, `sid` de sessão inexistente, `sid` e `sub` gigantes).
+
+**Defesa.**
+
+- **Rotação com detecção de reuso:** cada renovação marca o token como usado (`usado_em`) e entrega outro. Um token já usado que volta é sinal de cópia: a sessão inteira fecha (`revogada_em`), derrubando o ladrão e o dono, que entra de novo com a senha. Sem tolerância para duas renovações seguidas (decisão D3); o app renova uma vez por vez.
+- **Trava de linha na renovação:** a renovação acha a sessão pelo hash, trava a linha da sessão (`SELECT ... FOR UPDATE`) e só então lê o token. Na rajada, a segunda renovação espera a primeira gravar e cai no caso de reuso, em vez de também ganhar um par.
+- **Mesma ordem de travas no login e na renovação:** a primeira versão travava o token antes da sessão, e o login que apaga uma sessão antiga trava a sessão antes do token (pelo `ON DELETE CASCADE`). A revisão independente apontou o risco, e um teste reproduziu: a renovação morria com `OperationalError` (deadlock), que vira 500. Hoje os dois travam a sessão primeiro; o mesmo teste passa a receber 401.
+- **Logins da mesma conta em fila:** o login trava a linha do usuário (`FOR NO KEY UPDATE`, que não bloqueia o cadastro de veículos dele) antes de contar as sessões; sem isso, dois logins simultâneos com 10 sessões abertas deixariam 11.
+- **`Cache-Control: no-store`** nas respostas do login e da renovação, que trazem tokens.
+- **Só o hash no banco:** o token de renovação tem 256 bits sorteados (`secrets.token_urlsafe(32)`); o banco guarda o SHA-256 dele. Com essa entropia, um hash rápido basta (não há o que adivinhar), e quem lê o banco não tem o token.
+- **Token de acesso amarrado à sessão:** o JWT leva o `sid`, obrigatório e número inteiro; o `sessao_atual` busca a sessão com o id **e o dono no mesmo `WHERE`** e confere se continua aberta. Logout, reuso, prazo vencido ou usuário apagado derrubam o token de acesso na hora, sem esperar os 15 minutos.
+- **Prazos:** 30 dias sem uso e teto de 90 dias depois do login. O `CHECK ck_sessoes_prazos` garante que o prazo sem uso nunca passa do teto, e a renovação nunca empurra o prazo além dele.
+- **Mesma resposta para todo 401 da renovação:** token desconhecido, usado, de sessão fechada ou vencida dão o mesmo `Sessão inválida.`. O formato é conferido antes (`^[A-Za-z0-9_-]{43}$`): byte nulo, acento ou texto gigante dão 422 sem tocar no banco.
+- **Limite por IP na renovação:** 20 falhas em 15 minutos dão 429; renovações certas não contam.
+- **Até 10 sessões por conta:** o login trava a linha do usuário, apaga as sessões fechadas e vencidas e fecha a mais antiga se passar de 10.
+- **Usuário apagado leva as sessões:** `ON DELETE CASCADE` nas duas chaves.
+- O reuso fica registrado no log (`Token de renovação reusado: sessão N revogada`), sem o token.
+
+**Garantia.** Mutações medidas em 16/12/2026, rodando `test_sessoes.py`, `test_auth.py` e `test_migracoes.py` (com os testes lentos): 24 mutações, 22 derrubam testes.
+
+| Mutação | Testes que caem |
+|---|---|
+| Sem detecção de reuso (token usado aceito) | 4 |
+| Token não marcado como usado na renovação | 5 |
+| Renovação sem a trava da sessão | 2 (a rajada passa as duas renovações; o teste do deadlock deixa de esperar) |
+| Trava do token antes da sessão (a ordem da primeira versão) | 1 (`test_renovacao_enquanto_o_login_apaga_a_sessao`: deadlock, `OperationalError`) |
+| Login sem a trava do usuário | 1 |
+| Sessão buscada sem o dono no `WHERE` | 1 (`sub` de um usuário com o `sid` de outro) |
+| Sessão revogada aceita / vencida aceita | 3 / 2 |
+| Renovação passa do teto / não empurra o prazo / regrava o teto de 90 dias | 2 / 1 / 1 |
+| Token puro no banco (sem o hash) | 2 |
+| Renovação sem limite por IP / renovação certa contando no limite | 1 / 1 |
+| Sem o limite de 10 sessões | 1 |
+| Login não apaga as sessões fechadas | 1 |
+| Logout sem revogar | 2 |
+| `sid` em texto aceito | 3 |
+| Sem a checagem de faixa dos ids do token | 6 (sem ela, `sid` ou `sub` acima do `INTEGER` chegam ao banco) |
+| Reuso sem o aviso no log | 1 |
+| Login sem `no-store` / renovação sem `no-store` | 47 (o teste confere o cabeçalho em todo login) / 1 |
+| Logout sem o dono no `WHERE` | **0** |
+| `sid` fora da lista de campos obrigatórios do JWT | **0** |
+
+As duas últimas são mutações equivalentes. No logout, o `sessao_atual` já confirmou que a sessão é do dono antes de a rota rodar; o dono no `WHERE` do `UPDATE` fica como segunda barreira, pela regra do projeto. Sem o `sid` na lista do `require`, um token sem `sid` cai no `KeyError` da leitura e dá o mesmo 401; a lista fica para deixar a regra explícita.
+
+**Revisão independente.** Duas revisões com contexto limpo (técnica e funcional), sem Crítico nem Alto. Corrigidos a partir delas: a ordem das travas (deadlock reproduzido antes da correção), o `FOR NO KEY UPDATE` no login, o `no-store`, o teste que não conferia o teto de 90 dias e o guia do app (não repetir renovação sem resposta, 429 sem gastar o token, logout com token de acesso vencido).
+
 ## Catálogo público, login pelo navegador e CORS
 
 **Cenário.** Um aplicativo de terceiros (o primeiro foi um cliente em Expo Snack, que roda também no navegador) precisa listar o catálogo de categorias sem login e, depois, cadastrar e entrar pelo `POST /usuarios` e `POST /login`. O navegador só entrega a resposta de outro domínio se a API autorizar por CORS. Uma autorização larga demais (todos os métodos, o cabeçalho `Authorization`, credenciais) deixaria qualquer site chamar as rotas do usuário a partir do navegador dele.
@@ -613,7 +673,9 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟠 Sem rota para apagar a conta | o usuário não consegue apagar os próprios dados; contas de teste em produção são limpas direto no banco | antes de ter usuários reais |
 | 🟡 5 senhas erradas bloqueiam o e-mail de outra pessoa por 15 min | quem sabe o e-mail de alguém consegue atrapalhar o login dessa pessoa | aceito: é o custo do limite por e-mail |
 | 🟡 Fila do semáforo do argon2 sem tempo máximo | uma rajada longa deixa pedidos legítimos esperando sem resposta; não foi medido com a CPU de produção | junto com o limite externo |
-| 🟡 Token sem revogação | o token vale até expirar (30 min); não há logout. Usuário apagado é barrado na hora | futuro |
+| 🟡 Duas renovações ao mesmo tempo derrubam a sessão | a detecção de reuso não tem tolerância (D3): um app que renove em paralelo desloga o próprio usuário | regra do app: renovar uma vez por vez |
+| 🟡 Sem "sair de todos os aparelhos" | quem perdeu o celular só fecha a sessão dele pelo próprio celular ou esperando os prazos; não há troca de senha que feche as outras sessões | junto com a troca de senha |
+| 🟡 Logout só pelo app nativo | o CORS não libera `Authorization`, então um app no navegador não chama `POST /logout` | aceito (decisão do CORS) |
 | 🟡 Sem `Content-Security-Policy` nem `X-Frame-Options`; `/docs` público | uma política rígida quebraria a documentação interativa; o `/docs` mostra o mapa da API a qualquer pessoa (sem dados) | quando o `/docs` sair de produção ou ganhar política própria |
 | 🟡 Sem limite de itens por orçamento | um orçamento com milhares de itens deixa a rota de alertas cara (negação de serviço por um usuário autenticado) | antes de ter usuários reais |
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
@@ -631,7 +693,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 740 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 837 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -643,6 +705,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Histórico de manutenções (posse, uma por orçamento, rajada) | `test_manutencoes.py`, `test_seed.py` |
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
+| Sessão: renovação com rotação e logout | `test_sessoes.py`, `test_auth.py`, `test_migracoes.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
 | Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
 
