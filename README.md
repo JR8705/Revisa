@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 837 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 927 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -31,7 +31,7 @@ Cada item tem teste automatizado; os detalhes (cenário de ataque, defesa e a pr
 - **Isolamento entre usuários:** o dono dos dados entra no `WHERE` de toda consulta, inclusive nos recursos aninhados (orçamento → veículo → usuário). Recurso de outro usuário responde 404, como se não existisse. Testado contra IDOR direto, aninhado e lateral.
 - **Limite de tentativas** no login (por e-mail e por IP) e no cadastro, com 429 e `Retry-After`. Um teste de rajada achou uma corrida (30 logins simultâneos passavam pelo limite de 5); a correção checa e registra na mesma trava.
 - **Concorrência:** aprovar e recusar o mesmo orçamento ao mesmo tempo é serializado com trava de linha (`SELECT ... FOR UPDATE`).
-- **Validação de entrada:** schemas com `extra="forbid"`; byte nulo, `Infinity` e ids acima do limite do `INTEGER` viram 422, nunca 500 (achados por fuzzing e corrigidos).
+- **Validação de entrada:** schemas com `extra="forbid"`; byte nulo, `Infinity` e ids acima do limite do `INTEGER` viram 422, nunca 500 (achados por fuzzing e corrigidos). As listagens são paginadas com teto de 100 itens por página.
 - **Privacidade na comparação com a comunidade:** só valores agregados (mediana), com no mínimo 5 usuários diferentes, contando só contas com mais de 30 dias.
 - **CORS restrito:** sem credenciais e sem o cabeçalho `Authorization`, então nenhum site de terceiros chama rotas autenticadas pelo navegador.
 - **Cadeia de suprimentos:** actions fixadas por SHA, gitleaks no histórico inteiro, `pip-audit` nas dependências e trivy na imagem Docker a cada push; o deploy só acontece com os 4 checks verdes.
@@ -57,7 +57,7 @@ flowchart LR
 2. `POST /usuarios`: crie sua conta.
 3. `POST /login`: copie o `access_token` da resposta.
 4. Clique em **Authorize**, cole só o token (sem a palavra `Bearer`) e confirme.
-5. `POST /oficinas`: crie a sua oficina primeiro (só o `nome` é obrigatório); cada usuário tem as próprias oficinas. Depois `POST /veiculos` → `POST /veiculos/{id_veiculo}/orcamentos` (use o `id` da sua oficina) → `POST .../itens` (os ids de categoria vêm de `GET /categorias`) → `GET .../alertas`. Experimente lançar o mesmo item duas vezes ou mão de obra alta. `GET /veiculos`, `GET /veiculos/{id_veiculo}/orcamentos` e `GET /oficinas` listam o que é seu; `GET /usuarios/me` mostra a sua conta.
+5. `POST /oficinas`: crie a sua oficina primeiro (só o `nome` é obrigatório); cada usuário tem as próprias oficinas. Depois `POST /veiculos` → `POST /veiculos/{id_veiculo}/orcamentos` (use o `id` da sua oficina) → `POST .../itens` (os ids de categoria vêm de `GET /categorias`) → `GET .../alertas`. Experimente lançar o mesmo item duas vezes ou mão de obra alta. `GET /veiculos`, `GET /veiculos/{id_veiculo}/orcamentos` e `GET /oficinas` listam o que é seu, 50 por página (`limite` e `deslocamento` mudam a página); `GET /usuarios/me` mostra a sua conta.
 6. Para ver o isolamento: crie uma segunda conta, faça login com ela e tente ler o veículo da primeira. A resposta é 404.
 
 ## Como rodar localmente
@@ -89,7 +89,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 837 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 927 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -107,7 +107,7 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 - Upload do orçamento (foto ou PDF) e extração automática dos itens por IA (planejada; hoje os itens são lançados à mão).
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
-- Paginação nas listagens e rotas para alterar e apagar orçamentos e oficinas.
+- Rotas para alterar e apagar orçamentos e oficinas.
 
 Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
 
@@ -346,21 +346,21 @@ Com o servidor rodando, a documentação interativa da API fica em `http://127.0
 | `POST /logout` | **token** | Fecha a sessão do token (204); o token de acesso e o de renovação dela deixam de valer na hora |
 | `GET /usuarios/me` | **token** | Devolve a conta do usuário logado: `id`, `nome` e `email` (200) |
 | `POST /oficinas` | **token** | Cadastra uma oficina do usuário logado (201) |
-| `GET /oficinas` | **token** | Lista as oficinas do usuário logado em ordem alfabética (200; lista vazia se não houver) |
-| `GET /veiculos` | **token** | Lista os veículos do usuário logado, na ordem de cadastro (200; lista vazia se não houver) |
+| `GET /oficinas` | **token** | Lista as oficinas do usuário logado em ordem alfabética, paginada (200; lista vazia se não houver) |
+| `GET /veiculos` | **token** | Lista os veículos do usuário logado, na ordem de cadastro, paginada (200; lista vazia se não houver) |
 | `GET /veiculos/{veiculo_id}` | **token** | Busca um veículo do usuário logado pelo identificador |
 | `GET /veiculos/placa/{veiculo_placa}` | **token** | Busca veículos do usuário logado pela placa (até 10 caracteres; aceita minúsculas e espaços nas pontas) |
 | `POST /veiculos` | **token** | Cadastra um veículo para o usuário logado (201) |
 | `PATCH /veiculos/{veiculo_id}` | **token** | Altera só os campos enviados (200) |
 | `DELETE /veiculos/{veiculo_id}` | **token** | Apaga um veículo (204); 409 se tiver orçamentos |
 | `POST /veiculos/{veiculo_id}/orcamentos` | **token** | Registra um orçamento no veículo do usuário logado, com uma oficina dele; nasce `PENDENTE` (201) |
-| `GET /veiculos/{veiculo_id}/orcamentos` | **token** | Lista os orçamentos do veículo com o total de cada um, do mais recente para o mais antigo (200; lista vazia se não houver) |
+| `GET /veiculos/{veiculo_id}/orcamentos` | **token** | Lista os orçamentos do veículo com o total de cada um, do mais recente para o mais antigo, paginada (200; lista vazia se não houver) |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Devolve o orçamento com os itens, o subtotal de cada um e o total (200) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/itens` | **token** | Acrescenta um item a um orçamento `PENDENTE` (201); 409 se o orçamento não estiver pendente |
 | `PATCH /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Aprova ou recusa um orçamento `PENDENTE` (200); 409 se já tiver sido decidido ou se for aprovação sem itens |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/alertas` | **token** | Lista os alertas do orçamento, calculados na hora (200; lista vazia se não houver) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/manutencao` | **token** | Registra a manutenção feita a partir de um orçamento `APROVADO` (201); 409 se o orçamento não estiver aprovado ou já tiver manutenção |
-| `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo, da mais recente para a mais antiga (200; lista vazia se não houver) |
+| `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo, da mais recente para a mais antiga, paginada (200; lista vazia se não houver) |
 
 Os erros 401, 404 e 409 de cada rota constam no `/openapi.json`, com o corpo `{"detail": "..."}` (schema `ErroResposta`); o 422 já constava.
 
@@ -632,6 +632,21 @@ Resposta (201):
 | `GET /veiculos` | 200 | só os veículos do usuário, na ordem de cadastro |
 | `GET /usuarios/me` | 200 | `id`, `nome` e `email` do dono do token; sem hash de senha |
 | qualquer uma delas sem token ou com token forjado | 401 | nada é gravado |
+
+### Paginação das listagens
+
+As quatro listas (`GET /veiculos`, `GET /oficinas`, `GET /veiculos/{veiculo_id}/orcamentos` e `GET /veiculos/{veiculo_id}/manutencoes`) devolvem uma página por vez. A resposta continua sendo uma lista; os dois parâmetros vão na URL:
+
+| Parâmetro | Padrão | Faixa | O que faz |
+|---|---|---|---|
+| `limite` | 50 | 1 a 100 | quantos itens devolver |
+| `deslocamento` | 0 | 0 a 10 000 | quantos itens pular antes da página |
+
+Exemplo: `GET /veiculos?limite=20&deslocamento=40` devolve do 41º ao 60º veículo. Fora da faixa, texto, `true`, número com casas decimais (`1.5`), `Infinity` ou byte nulo dão 422 sem ecoar o valor; `1.0` e espaços nas pontas são aceitos e lidos como inteiro. Se o parâmetro vier repetido, vale o último, também validado. A ordem é a mesma de antes (com desempate pelo `id`), então páginas seguidas não repetem nem pulam itens enquanto a lista não muda.
+
+**Para o app.** Peça a próxima página com `deslocamento` somado ao `limite` e pare quando a resposta trouxer menos itens que o `limite` (lista vazia inclusive). Se o usuário cadastrar ou apagar algo no meio da rolagem, recarregue a lista do começo.
+
+Na lista de orçamentos, a página é cortada nos orçamentos **antes** de somar os itens: um orçamento com 30 itens ocupa uma vaga, e o total de cada um é igual ao do detalhe.
 
 **Oficinas antigas, sem dono.** As oficinas que existiam antes da migração `8cc678661fb5` (as 5 fictícias do antigo catálogo) ficaram com `id_usuario` vazio. Elas não aparecem em nenhuma lista e não servem para orçamento novo (422). Os orçamentos que já apontavam para elas continuam válidos e legíveis.
 
@@ -986,6 +1001,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_sessoes.py` | sessão: login guarda só o hash, rotação, reuso que fecha a sessão, logout imediato sem derrubar outras sessões, sessão de outro usuário no token, prazos (sem uso e teto), usuário apagado, limite de 10 sessões, rajada de renovação, corpo inválido e limite por IP |
 | `test_veiculos.py` | CRUD e listagem, dono dos dados (IDOR), injeção, campos gigantes, valores quebrados, 409 ao apagar veículo com orçamento |
 | `test_orcamentos.py` | criar, listar e consultar orçamento, adicionar item, IDOR aninhado, oficina de outro usuário ou sem dono, total da lista igual ao do detalhe, consultas que não crescem com o número de orçamentos |
+| `test_paginacao.py` | as quatro listas paginadas: páginas juntas iguais à lista completa, fim da lista, padrão de 50, extremos aceitos, dados de outro usuário fora de toda página, total do orçamento igual ao do detalhe e parâmetros inválidos (zero, negativo, acima do teto, gigante, texto, `Infinity`, byte nulo) |
 | `test_oficinas.py` | cadastrar e listar oficinas: dono vindo do token, campos proibidos, nome, cidade e telefone inválidos, ordem alfabética com acento, oficina sem dono fora da lista, tokens forjados |
 | `test_aprovacao.py` | aprovação e o red team (R1 a R8), inclusive a corrida |
 | `test_alertas.py` | regras puras dos alertas: normalização da descrição, limite da mão de obra, duplicados, ordem e os orçamentos 3, 5 e 11 do seed |
@@ -1233,7 +1249,8 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Manutenção sem alteração, exclusão nem `EM_ANDAMENTO` | nasce `CONCLUIDA` e não muda; um lançamento errado não tem correção pela API | próximas etapas |
 | Manutenção não atualiza o `km_atual` do veículo | o km do serviço fica só na manutenção | revisar com o app |
 | `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções | usa a data e o km do orçamento, não os do serviço feito | etapa própria |
-| Listagens sem paginação | `GET /veiculos`, `GET /oficinas`, a lista de orçamentos e a de manutenções devolvem tudo de uma vez; o volume por usuário é baixo, mas não há limite de quantos veículos, oficinas e orçamentos uma conta cria | quando houver paginação nas listagens |
+| Paginação por deslocamento | se um item entra ou sai entre uma página e outra, a página seguinte repete ou pula um item; o app recarrega do começo depois de cadastrar ou apagar. Com o teto de 10 000 no `deslocamento`, uma lista acima de 10 100 itens não é lida até o fim | paginação por cursor, se as listas crescerem |
+| Sem limite de quantos registros uma conta cria | a paginação deixa cada leitura barata, mas uma conta ainda pode criar milhares de veículos, oficinas e orçamentos | limite por conta, antes de ter usuários reais |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
 | Categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `catalogo.sql` e das migrações) | quando o produto pedir |
 | Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
@@ -1360,6 +1377,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] API: aprovar ou recusar orçamento
 - [x] API: oficinas privadas por usuário, listagens (veículos, orçamentos com total, oficinas), `GET /usuarios/me` e 401/404/409 no `/openapi.json`
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
+- [x] Paginação nas listagens (`limite` e `deslocamento`)
 - [ ] Upload do orçamento e extração automática dos itens por IA (planejada)
 - [x] Rota `/` de status (nome e versão da API)
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)

@@ -58,6 +58,8 @@
 
 - **Fato:** o detector de lixo (`banco_sem_lixo` no `conftest.py`) conta as tabelas inteiras: duas execuções de pytest ao mesmo tempo no mesmo banco dão falso "lixo".
 - **Armadilha (16/12/2026):** teste que grava pelo `login_seed` ou fora da `fabrica` deixa lixo **quando a defesa é removida na mutação** (o 201 inesperado nunca é apagado) e contamina as mutações seguintes. Apagar o que foi criado antes do `assert` e registrar na `fabrica` tudo que ela cria (`criar_oficina` guarda o id).
+- **Armadilha (17/12/2026):** teste que importa o valor de `api/config.py` (ex.: `PAGINA_PADRAO`) muda junto com a mutação do próprio valor e não pega nada. Número que é contrato documentado fica escrito no teste (`tests/test_paginacao.py`: 50, 100, 10 000).
+- **Armadilha (17/12/2026):** ordem sem desempate passa nos testes se nenhum caso tem a chave repetida; o `ORDER BY` com `LIMIT` do PostgreSQL não é estável. Teste de paginação precisa de linhas com a mesma chave (oficinas de mesmo nome).
 - **Fato:** `contar_consultas()` (`tests/apoio.py`) conta os comandos SQL de um trecho; usado para provar que a lista de orçamentos não faz N+1.
 - **Armadilha:** mutação que acrescenta código depois da defesa não quebra nada; trocar o trecho da defesa em si.
 - **Fato:** arquivo novo criado pelo Claude Code sai em LF; converter para CRLF antes do commit.
@@ -68,9 +70,11 @@
 
 ## Decisões
 
+- **16/12/2026 (Fase 4):** D1 paginação por `limite` (1 a 100, padrão 50) e `deslocamento` (0 a 10 000), resposta continua lista; D2 `DELETE /usuarios/me` pede a senha no corpo; D3 senha errada dá 403, com limite de 5 por conta; D4 exclusão imediata e definitiva; D5 esta é a Fase 4 e a antiga (alterar e apagar orçamento pendente, manutenção sem orçamento, tirar `alertas`) vira a Fase 5, com o frontend depois; D6 contas smoke-fase2 apagadas pelo Wellington no SQL Editor do Neon, com roteiro (contagem antes, `ROLLBACK` de ensaio); D7 regra do gitleaks para `*_SENHA=`; D8 exclusão testada em produção com conta temporária criada e apagada na mesma rodada. Decisões do Wellington, seguindo as recomendações. A paginação inclui também `GET /veiculos/{id}/manutencoes`, que cresce do mesmo jeito.
+
 - **16/12/2026 (Fase 3):** D1 sessão fecha com 30 dias sem uso e teto de 90 dias; D2 token de acesso de 15 min; D3 reuso de token de renovação fecha a sessão sem tolerância (o app renova uma vez por vez); D4 até 10 sessões por conta, a 11ª fecha a mais antiga; D5 "sair de todos os aparelhos" fica para a troca de senha. Decisões do Wellington, seguindo as recomendações.
 
-- **16/12/2026:** oficina privada por usuário; oficinas sem dono fora da lista e de orçamentos novos; oficinas fictícias fora do `catalogo.sql`; listagens sem paginação. Decisões do Wellington, seguindo as recomendações.
+- **16/12/2026:** oficina privada por usuário; oficinas sem dono fora da lista e de orçamentos novos; oficinas fictícias fora do `catalogo.sql`; listagens sem paginação (paginadas na Fase 4). Decisões do Wellington, seguindo as recomendações.
 
 - **05/12/2026:** comparação com a comunidade: marca e modelo normalizados + combustível; categoria e valor unitário; só aprovados de 24 meses; mínimo de 5 usuários; mediana com um valor por usuário; sem dados, a faixa `MANUAL`; nada de orçamento fictício. Categorias de mão de obra por serviço ficam para o item seguinte. Decisão do Wellington, seguindo as recomendações.
 
