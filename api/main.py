@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -13,6 +13,7 @@ from api.alertas import gerar_alertas
 from api.comparacao import gerar_comparacao, referencia_comunidade
 from api.config import (
     CATEGORIAS_SEM_COMPARACAO,
+    DESLOCAMENTO_MAXIMO,
     DIAS_CONTA_COMUNIDADE,
     JANELA_CADASTRO,
     JANELA_LOGIN,
@@ -25,6 +26,8 @@ from api.config import (
     MESES_COMUNIDADE,
     MINIMO_USUARIOS_COMUNIDADE,
     NOME_API,
+    PAGINA_MAXIMA,
+    PAGINA_PADRAO,
     SESSAO_DIAS_MAXIMO,
     SESSAO_DIAS_SEM_USO,
     SESSOES_POR_USUARIO,
@@ -98,6 +101,25 @@ from api.seguranca import (
 HASH_FALSO = gerar_hash("qualquer-coisa")
 MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
+Limite = Annotated[
+    int,
+    Query(
+        ge=1,
+        le=PAGINA_MAXIMA,
+        description=f"Quantos itens devolver, de 1 a {PAGINA_MAXIMA}.",
+    ),
+]
+Deslocamento = Annotated[
+    int,
+    Query(
+        ge=0,
+        le=DESLOCAMENTO_MAXIMO,
+        description=(
+            "Quantos itens pular antes da página. Menos itens que o limite "
+            "na resposta = fim da lista."
+        ),
+    ),
+]
 COM_ACENTO = "áàâãäåéèêëíìîïóòôõöúùûüçñý"
 SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucny"
 DESCRICOES_ERRO = {
@@ -205,13 +227,19 @@ IdUsuario = Annotated[int, Depends(usuario_atual)]
 
 
 @app.get("/veiculos", response_model=list[VeiculoResposta], responses=erros(401))
-def get_veiculos(id_usuario_validado: IdUsuario):
+def get_veiculos(
+    id_usuario_validado: IdUsuario,
+    limite: Limite = PAGINA_PADRAO,
+    deslocamento: Deslocamento = 0,
+):
 
     with Session(engine) as session:
         return session.scalars(
             select(Veiculo)
             .where(Veiculo.id_usuario == id_usuario_validado)
             .order_by(Veiculo.id)
+            .limit(limite)
+            .offset(deslocamento)
         ).all()
 
 
@@ -622,13 +650,19 @@ def oficina_criar(dados_oficina: OficinaCriar, id_usuario_validado: IdUsuario):
 
 
 @app.get("/oficinas", response_model=list[OficinaResposta], responses=erros(401))
-def get_oficinas(id_usuario_validado: IdUsuario):
+def get_oficinas(
+    id_usuario_validado: IdUsuario,
+    limite: Limite = PAGINA_PADRAO,
+    deslocamento: Deslocamento = 0,
+):
 
     with Session(engine) as session:
         return session.scalars(
             select(Oficina)
             .where(Oficina.id_usuario == id_usuario_validado)
             .order_by(Oficina.nome.collate("und-x-icu"), Oficina.id)
+            .limit(limite)
+            .offset(deslocamento)
         ).all()
 
 
@@ -736,7 +770,12 @@ def montar_itens(session: Session, orcamento: Orcamento) -> list[dict]:
     response_model=list[OrcamentoResumoResposta],
     responses=erros(401, 404),
 )
-def get_orcamentos(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
+def get_orcamentos(
+    id_veiculo: IdCaminho,
+    id_usuario_validado: IdUsuario,
+    limite: Limite = PAGINA_PADRAO,
+    deslocamento: Deslocamento = 0,
+):
 
     with Session(engine) as session:
         veiculo = session.scalars(
@@ -748,10 +787,19 @@ def get_orcamentos(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
         if not veiculo:
             raise HTTPException(status_code=404, detail="Veículo não encontrado.")
 
+        pagina = (
+            select(Orcamento.id)
+            .where(Orcamento.id_veiculo == veiculo.id)
+            .order_by(Orcamento.data_emissao.desc(), Orcamento.id.desc())
+            .limit(limite)
+            .offset(deslocamento)
+            .subquery()
+        )
+
         linhas = session.execute(
             select(Orcamento, ItemOrcamento.quantidade, ItemOrcamento.valor_unitario)
+            .join(pagina, pagina.c.id == Orcamento.id)
             .outerjoin(ItemOrcamento, ItemOrcamento.id_orcamento == Orcamento.id)
-            .where(Orcamento.id_veiculo == veiculo.id)
             .order_by(Orcamento.data_emissao.desc(), Orcamento.id.desc())
         ).all()
 
@@ -1099,7 +1147,12 @@ def manutencao_criar(
     response_model=list[ManutencaoResposta],
     responses=erros(401, 404),
 )
-def get_manutencoes(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
+def get_manutencoes(
+    id_veiculo: IdCaminho,
+    id_usuario_validado: IdUsuario,
+    limite: Limite = PAGINA_PADRAO,
+    deslocamento: Deslocamento = 0,
+):
 
     with Session(engine) as session:
         veiculo = session.scalars(
@@ -1116,4 +1169,6 @@ def get_manutencoes(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
             .join(Orcamento)
             .where(Orcamento.id_veiculo == veiculo.id)
             .order_by(Manutencao.data.desc(), Manutencao.id.desc())
+            .limit(limite)
+            .offset(deslocamento)
         ).all()
