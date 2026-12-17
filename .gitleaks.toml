@@ -10,3 +10,10 @@ secretGroup = 1
 [[rules.allowlists]]
 description = "Senhas de exemplo e do CI descartável"
 regexes = ['''^(postgres|SUA_SENHA|pass)$''']
+
+[[rules]]
+id = "variavel-senha"
+description = "Senha em variável de ambiente (ex.: arquivo das contas de teste)"
+regex = '''\b[A-Z][A-Z0-9_]*_SENHA=['"]?([^\s'"`<>]{8,})'''
+secretGroup = 1
+keywords = ["_senha="]
