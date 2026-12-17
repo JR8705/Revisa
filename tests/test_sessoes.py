@@ -1,7 +1,6 @@
 import hashlib
 import re
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -18,6 +17,7 @@ from apoio import (
     TOKENS_FORJADOS,
     apagar_usuario,
     cabecalho,
+    esperar_bloqueio,
     id_do_token,
     sessao_do_token,
     tokens_forjados,
@@ -387,22 +387,6 @@ def test_prazo_sem_uso():
     perto_do_teto = agora + timedelta(days=2)
     assert prazo_sem_uso(agora, longe, 30) == agora + timedelta(days=30)
     assert prazo_sem_uso(agora, perto_do_teto, 30) == perto_do_teto
-
-
-def esperar_bloqueio():
-    with engine.connect() as conexao:
-        for _ in range(100):
-            esperando = conexao.scalar(
-                text(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
-                )
-            )
-            conexao.rollback()
-            if esperando:
-                return True
-            time.sleep(0.05)
-    return False
 
 
 def test_renovacao_enquanto_o_login_apaga_a_sessao(client, conta):
