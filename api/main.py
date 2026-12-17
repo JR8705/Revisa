@@ -1,11 +1,11 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import String, func, literal, select
+from sqlalchemy import String, delete, func, literal, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,12 +16,18 @@ from api.config import (
     DIAS_CONTA_COMUNIDADE,
     JANELA_CADASTRO,
     JANELA_LOGIN,
+    JANELA_RENOVACAO,
+    JWT_EXPIRA_EM_MINUTOS,
     LIMITE_CADASTRO_IP,
     LIMITE_LOGIN_EMAIL,
     LIMITE_LOGIN_IP,
+    LIMITE_RENOVACAO_IP,
     MESES_COMUNIDADE,
     MINIMO_USUARIOS_COMUNIDADE,
     NOME_API,
+    SESSAO_DIAS_MAXIMO,
+    SESSAO_DIAS_SEM_USO,
+    SESSOES_POR_USUARIO,
     VERSAO_API,
 )
 from api.database import engine
@@ -35,10 +41,12 @@ from api.models import (
     Oficina,
     Orcamento,
     PrecoReferencia,
+    Sessao,
+    TokenRenovacao,
     Usuario,
     Veiculo,
 )
-from api.registros import avisar_erro_banco
+from api.registros import avisar_erro_banco, avisar_reuso_sessao
 from api.regras import (
     ano_valido,
     calcular_subtotal,
@@ -47,6 +55,8 @@ from api.regras import (
     data_manutencao_valida,
     inicio_janela,
     km_manutencao_valido,
+    prazo_sem_uso,
+    sessao_aberta,
     transicao_valida,
 )
 from api.schemas import (
@@ -66,6 +76,7 @@ from api.schemas import (
     OrcamentoResposta,
     OrcamentoResumoResposta,
     OrcamentoStatusAtualizar,
+    RenovacaoEntrada,
     StatusResposta,
     Texto,
     TokenResposta,
@@ -75,7 +86,14 @@ from api.schemas import (
     VeiculoCriar,
     VeiculoResposta,
 )
-from api.seguranca import criar_token, gerar_hash, ler_token, verificar_senha
+from api.seguranca import (
+    criar_token,
+    gerar_hash,
+    hash_token_renovacao,
+    ler_token,
+    novo_token_renovacao,
+    verificar_senha,
+)
 
 HASH_FALSO = gerar_hash("qualquer-coisa")
 MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
@@ -99,7 +117,10 @@ def erros(*codigos):
 app = FastAPI(title=NOME_API, version=VERSAO_API)
 app.add_exception_handler(RequestValidationError, validacao_sem_input)
 esquema_bearer = HTTPBearer(
-    description="Cole o access_token devolvido pelo POST /login."
+    description=(
+        "Cole o access_token devolvido pelo POST /login. Ele vale 15 minutos; "
+        "depois, troque o refresh_token por um par novo em POST /login/renovar."
+    )
 )
 
 
@@ -141,37 +162,43 @@ def get_categorias():
         ).all()
 
 
-def usuario_atual(
+def token_invalido():
+    return HTTPException(
+        status_code=401,
+        detail="Token inválido.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def sessao_atual(
     credenciais: Annotated[HTTPAuthorizationCredentials, Depends(esquema_bearer)],
 ):
-    id_usuario = ler_token(credenciais.credentials)
+    dados_token = ler_token(credenciais.credentials)
 
-    if id_usuario is None:
-        raise HTTPException(
-            status_code=401,
-            detail="Token inválido.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    if dados_token is None:
+        raise token_invalido()
 
-    try:
-        id_usuario = int(id_usuario)
-    except (ValueError, KeyError):
-        raise HTTPException(
-            status_code=401,
-            detail="Token inválido.",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from None
+    id_usuario, id_sessao = dados_token
+    agora = datetime.now(UTC)
 
     with Session(engine) as session:
-        usuario = session.get(Usuario, id_usuario)
-        if usuario is None:
-            raise HTTPException(
-                status_code=401,
-                detail="Token inválido.",
-                headers={"WWW-Authenticate": "Bearer"},
+        sessao = session.scalars(
+            select(Sessao).where(
+                Sessao.id == id_sessao, Sessao.id_usuario == id_usuario
             )
+        ).first()
 
-        return id_usuario
+    if sessao is None or not sessao_aberta(sessao.revogada_em, sessao.expira_em, agora):
+        raise token_invalido()
+
+    return id_usuario, id_sessao
+
+
+SessaoAtual = Annotated[tuple[int, int], Depends(sessao_atual)]
+
+
+def usuario_atual(sessao: SessaoAtual):
+    return sessao[0]
 
 
 IdUsuario = Annotated[int, Depends(usuario_atual)]
@@ -382,7 +409,7 @@ def usuario_criar(dados_usuario: UsuarioCriar, request: Request):
         401: {"model": ErroResposta, "description": "E-mail ou senha incorretos."}
     },
 )
-def usuario_login(dados_usuario: LoginEntrada, request: Request):
+def usuario_login(dados_usuario: LoginEntrada, request: Request, response: Response):
 
     email = dados_usuario.email.strip().lower()
     chave_email = ("login-email", email)
@@ -412,7 +439,149 @@ def usuario_login(dados_usuario: LoginEntrada, request: Request):
 
     tentativas.limpar_chave(chave_email)
     tentativas.devolver(chave_ip)
-    return {"access_token": criar_token(usuario.id), "token_type": "bearer"}
+
+    with Session(engine) as session:
+        id_sessao, token_renovacao = abrir_sessao(session, usuario.id)
+        session.commit()
+
+    response.headers["Cache-Control"] = "no-store"
+    return resposta_tokens(usuario.id, id_sessao, token_renovacao)
+
+
+def abrir_sessao(session, id_usuario):
+    agora = datetime.now(UTC)
+    session.execute(
+        select(Usuario.id)
+        .where(Usuario.id == id_usuario)
+        .with_for_update(key_share=True)
+    )
+    session.execute(
+        delete(Sessao).where(
+            Sessao.id_usuario == id_usuario,
+            (Sessao.revogada_em.is_not(None)) | (Sessao.expira_em <= agora),
+        )
+    )
+    antigas = session.scalars(
+        select(Sessao.id)
+        .where(Sessao.id_usuario == id_usuario)
+        .order_by(Sessao.id.desc())
+        .offset(SESSOES_POR_USUARIO - 1)
+    ).all()
+    if antigas:
+        session.execute(delete(Sessao).where(Sessao.id.in_(antigas)))
+
+    expira_maximo_em = agora + timedelta(days=SESSAO_DIAS_MAXIMO)
+    sessao = Sessao(
+        id_usuario=id_usuario,
+        expira_em=prazo_sem_uso(agora, expira_maximo_em, SESSAO_DIAS_SEM_USO),
+        expira_maximo_em=expira_maximo_em,
+    )
+    session.add(sessao)
+    session.flush()
+
+    token_renovacao = novo_token_renovacao()
+    session.add(
+        TokenRenovacao(id_sessao=sessao.id, hash=hash_token_renovacao(token_renovacao))
+    )
+    return sessao.id, token_renovacao
+
+
+def resposta_tokens(id_usuario, id_sessao, token_renovacao):
+    return {
+        "access_token": criar_token(id_usuario, id_sessao),
+        "refresh_token": token_renovacao,
+        "token_type": "bearer",
+        "expires_in": JWT_EXPIRA_EM_MINUTOS * 60,
+    }
+
+
+def sessao_invalida():
+    return HTTPException(status_code=401, detail="Sessão inválida.")
+
+
+@app.post(
+    "/login/renovar",
+    response_model=TokenResposta,
+    status_code=200,
+    responses={401: {"model": ErroResposta, "description": "Sessão inválida."}},
+)
+def renovar_sessao(
+    dados_renovacao: RenovacaoEntrada, request: Request, response: Response
+):
+
+    chave_ip = ("renovacao-ip", ip_do_cliente(request))
+
+    espera = tentativas.tentar([(chave_ip, LIMITE_RENOVACAO_IP, JANELA_RENOVACAO)])
+    if espera > 0:
+        raise erro_429(espera)
+
+    hash_recebido = hash_token_renovacao(dados_renovacao.refresh_token)
+
+    with Session(engine) as session:
+        id_sessao = session.scalar(
+            select(TokenRenovacao.id_sessao).where(TokenRenovacao.hash == hash_recebido)
+        )
+        if id_sessao is None:
+            raise sessao_invalida()
+
+        sessao = session.scalars(
+            select(Sessao).where(Sessao.id == id_sessao).with_for_update()
+        ).first()
+        token = session.scalars(
+            select(TokenRenovacao).where(
+                TokenRenovacao.hash == hash_recebido,
+                TokenRenovacao.id_sessao == id_sessao,
+            )
+        ).first()
+        agora = datetime.now(UTC)
+
+        if (
+            sessao is None
+            or token is None
+            or not sessao_aberta(sessao.revogada_em, sessao.expira_em, agora)
+        ):
+            raise sessao_invalida()
+
+        if token.usado_em is not None:
+            sessao.revogada_em = agora
+            session.commit()
+            avisar_reuso_sessao(id_sessao)
+            raise sessao_invalida()
+
+        token.usado_em = agora
+        sessao.expira_em = prazo_sem_uso(
+            agora, sessao.expira_maximo_em, SESSAO_DIAS_SEM_USO
+        )
+        token_renovacao = novo_token_renovacao()
+        session.add(
+            TokenRenovacao(
+                id_sessao=id_sessao, hash=hash_token_renovacao(token_renovacao)
+            )
+        )
+        id_usuario = sessao.id_usuario
+        session.commit()
+
+    tentativas.devolver(chave_ip)
+    response.headers["Cache-Control"] = "no-store"
+    return resposta_tokens(id_usuario, id_sessao, token_renovacao)
+
+
+@app.post("/logout", status_code=204, responses=erros(401))
+def logout(sessao: SessaoAtual):
+
+    id_usuario, id_sessao = sessao
+
+    with Session(engine) as session:
+        session.execute(
+            update(Sessao)
+            .where(
+                Sessao.id == id_sessao,
+                Sessao.id_usuario == id_usuario,
+                Sessao.revogada_em.is_(None),
+            )
+            .values(revogada_em=datetime.now(UTC))
+        )
+        session.commit()
 
 
 @app.get("/usuarios/me", response_model=UsuarioResposta, responses=erros(401))

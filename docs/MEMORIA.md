@@ -2,6 +2,15 @@
 
 ## Auth e sessão
 
+- **Fato (16/12/2026):** cada login abre uma linha em `sessoes`; o JWT leva o `sid` (inteiro, obrigatório). `sessao_atual` (`api/main.py`) busca a sessão com id **e** dono no `WHERE` e confere `sessao_aberta` (`api/regras.py`); `usuario_atual` só repassa o id. Logout e reuso preenchem `revogada_em` e derrubam o token de acesso na hora.
+- **Fato:** o token de renovação é `secrets.token_urlsafe(32)` (43 caracteres); o banco guarda só o SHA-256 (`tokens_renovacao.hash`, `UNIQUE`). A renovação trava a **sessão** (`FOR UPDATE`) antes de ler o token: sem a trava, a rajada de 2 renovações passa as duas.
+- **Armadilha (16/12/2026):** ordem de travas. `FOR UPDATE` num `select(TokenRenovacao, Sessao).join(...)` trava o token antes da sessão; o login que apaga sessão trava a sessão e depois o token (cascata). Ordens opostas deram deadlock reproduzido (`test_renovacao_enquanto_o_login_apaga_a_sessao`). Regra: quem mexe em sessão e token trava a sessão primeiro.
+- **Armadilha:** `pg_stat_activity` é uma foto fixa dentro da transação; teste que espera um bloqueio precisa de transação nova a cada leitura (`rollback()` no laço de `esperar_bloqueio`).
+- **Fato:** prazos em `api/config.py` (`SESSAO_DIAS_SEM_USO`, `SESSAO_DIAS_MAXIMO`, `SESSOES_POR_USUARIO`, `JWT_EXPIRA_EM_MINUTOS = 15`). O `CHECK ck_sessoes_prazos` (`expira_em <= expira_maximo_em`) torna redundante conferir o teto na leitura; o teto vale só em `prazo_sem_uso`, na renovação.
+- **Armadilha:** o fuzzing (`tests/test_fuzz.py`) exclui `/logout`: com o token do dono, o fuzzer fecharia a sessão e o resto da rodada viraria 401.
+- **Armadilha:** o `login_seed` abre sessões para usuários do seed, que não são apagados; a fixture apaga essas sessões no fim. O detector de lixo conta `sessoes` e `tokens_renovacao`.
+- **Armadilha:** a `fabrica.usuario()` já faz um login, então toda conta de teste nasce com uma sessão aberta; teste que conta sessões precisa considerar essa.
+
 ## Limite de tentativas
 
 ## Posse de dados (IDOR)
@@ -38,7 +47,8 @@
 - **Armadilha:** migração nova exige trocar também a versão no `INSERT INTO "alembic_version"` do fim do `schema.sql`; o `tests/test_migracoes.py` cai se esquecer (mutação medida em 09/12/2026). Sem a versão, o `upgrade head` da subida do contêiner refaz as migrações num banco novo e falha (`DuplicateObject` na `ck_manutencoes_km`, reproduzido em 09/12/2026). Não resolver com `stamp` automático no contêiner: esconderia um banco de produção sem versão e pularia migrações.
 - **Fato:** o contêiner roda `alembic upgrade head` na subida, então a migração vai para o Neon no deploy do merge.
 - **Fato:** restrição criada por migração leva nome explícito (`ck_manutencoes_km`), igual no `schema.sql`, para o `downgrade` conseguir apagá-la.
-- **Armadilha:** o PostgreSQL local é 18; o CI usa 16.
+- **Armadilha:** o PostgreSQL local é 18; o CI usa 16. O 18 lista os `NOT NULL` como restrições (`contype = 'n'`, nomes `<tabela>_<coluna>_not_null`); consulta em `pg_constraint` que deve dar o mesmo resultado nos dois filtra o `contype`.
+- **Fato (16/12/2026):** `434945a6f06e` cria `sessoes` e `tokens_renovacao` com nomes explícitos e `ON DELETE CASCADE` nas duas chaves; o `downgrade` apaga as tabelas (todo mundo entra de novo). Testada subindo, descendo e subindo numa cópia do `bdrevisa_teste`, e comparada com um banco novo do `schema.sql` (colunas, restrições e índices iguais).
 - **Fato (16/12/2026):** `8cc678661fb5` cria `oficinas.id_usuario` com nomes explícitos (`fk_oficinas_id_usuario`, `ix_oficinas_id_usuario`) iguais no `schema.sql`; o `test_migracoes.py` confere os nomes no banco e no texto da migração. O `downgrade` perde o dono das oficinas (as linhas ficam).
 - **Fato:** para testar com o seed novo sem apagar nada, o `bdrevisa_teste` antigo foi renomeado (`ALTER DATABASE ... RENAME`) e um novo foi criado do `schema.sql` + `seed.sql`.
 
@@ -57,6 +67,8 @@
 ## App mobile
 
 ## Decisões
+
+- **16/12/2026 (Fase 3):** D1 sessão fecha com 30 dias sem uso e teto de 90 dias; D2 token de acesso de 15 min; D3 reuso de token de renovação fecha a sessão sem tolerância (o app renova uma vez por vez); D4 até 10 sessões por conta, a 11ª fecha a mais antiga; D5 "sair de todos os aparelhos" fica para a troca de senha. Decisões do Wellington, seguindo as recomendações.
 
 - **16/12/2026:** oficina privada por usuário; oficinas sem dono fora da lista e de orçamentos novos; oficinas fictícias fora do `catalogo.sql`; listagens sem paginação. Decisões do Wellington, seguindo as recomendações.
 

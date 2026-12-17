@@ -42,7 +42,7 @@ def test_openapi_documenta_401_404_e_409(client):
     vistos = set()
     for caminho, metodo, operacao in rotas(client):
         codigos = set(operacao["responses"])
-        if "security" in operacao or caminho == "/login":
+        if "security" in operacao or caminho in ("/login", "/login/renovar"):
             assert esquema(operacao, "401") == ERRO, (caminho, metodo)
         else:
             assert "401" not in codigos, (caminho, metodo)

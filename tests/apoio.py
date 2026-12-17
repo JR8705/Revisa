@@ -36,9 +36,16 @@ def token_de(headers):
     return headers["Authorization"].removeprefix("Bearer ")
 
 
+def payload_de(headers):
+    return jwt.decode(token_de(headers), JWT_SECRET, algorithms=[JWT_ALGORITMO])
+
+
 def id_do_token(headers):
-    payload = jwt.decode(token_de(headers), JWT_SECRET, algorithms=[JWT_ALGORITMO])
-    return int(payload["sub"])
+    return int(payload_de(headers)["sub"])
+
+
+def sessao_do_token(headers):
+    return payload_de(headers)["sid"]
 
 
 def cabecalho(valor):
@@ -101,6 +108,7 @@ def contar_itens(id_orcamento):
 
 def tokens_forjados(headers_validos):
     id_usuario = str(id_do_token(headers_validos))
+    sid = sessao_do_token(headers_validos)
     validade = datetime.now(UTC) + timedelta(minutes=30)
     token = token_de(headers_validos)
     meio = len(token) // 2
@@ -115,12 +123,25 @@ def tokens_forjados(headers_validos):
         "sem a palavra Bearer": token,
         "um caractere trocado": "Bearer " + trocado,
         "assinatura cortada": "Bearer " + token[:-5],
-        "chave errada": assinar({"sub": id_usuario, "exp": validade}, "x" * 40),
-        "alg none": assinar({"sub": id_usuario, "exp": validade}, None, "none"),
-        "sem exp": assinar({"sub": id_usuario}),
-        "expirado": assinar({"sub": id_usuario, "exp": int(time.time()) - 60}),
-        "sub não numérico": assinar({"sub": "abc", "exp": validade}),
-        "sem sub": assinar({"exp": validade}),
+        "chave errada": assinar(
+            {"sub": id_usuario, "sid": sid, "exp": validade}, "x" * 40
+        ),
+        "alg none": assinar(
+            {"sub": id_usuario, "sid": sid, "exp": validade}, None, "none"
+        ),
+        "sem exp": assinar({"sub": id_usuario, "sid": sid}),
+        "expirado": assinar(
+            {"sub": id_usuario, "sid": sid, "exp": int(time.time()) - 60}
+        ),
+        "sub não numérico": assinar({"sub": "abc", "sid": sid, "exp": validade}),
+        "sem sub": assinar({"sid": sid, "exp": validade}),
+        "sem sid": assinar({"sub": id_usuario, "exp": validade}),
+        "sid em texto": assinar({"sub": id_usuario, "sid": str(sid), "exp": validade}),
+        "sid inexistente": assinar(
+            {"sub": id_usuario, "sid": 2147483647, "exp": validade}
+        ),
+        "sid gigante": assinar({"sub": id_usuario, "sid": 2**40, "exp": validade}),
+        "sub gigante": assinar({"sub": str(2**40), "sid": sid, "exp": validade}),
     }
 
 
@@ -136,4 +157,9 @@ TOKENS_FORJADOS = [
     "expirado",
     "sub não numérico",
     "sem sub",
+    "sem sid",
+    "sid em texto",
+    "sid inexistente",
+    "sid gigante",
+    "sub gigante",
 ]
