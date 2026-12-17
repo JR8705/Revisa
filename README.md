@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 970 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 1108 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -90,7 +90,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 970 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 1108 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -108,7 +108,7 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 - Upload do orçamento (foto ou PDF) e extração automática dos itens por IA (planejada; hoje os itens são lançados à mão).
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
-- Rotas para alterar e apagar orçamentos e oficinas.
+- Rotas para alterar e apagar oficinas (orçamento e item pendentes já podem ser corrigidos e apagados).
 
 Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
 
@@ -361,7 +361,10 @@ Com o servidor rodando, a documentação interativa da API fica em `http://127.0
 | `GET /veiculos/{veiculo_id}/orcamentos` | **token** | Lista os orçamentos do veículo com o total de cada um, do mais recente para o mais antigo, paginada (200; lista vazia se não houver) |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Devolve o orçamento com os itens, o subtotal de cada um e o total (200) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/itens` | **token** | Acrescenta um item a um orçamento `PENDENTE` (201); 409 se o orçamento não estiver pendente |
-| `PATCH /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Aprova ou recusa um orçamento `PENDENTE` (200); 409 se já tiver sido decidido ou se for aprovação sem itens |
+| `PATCH /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Corrige a oficina, a data ou o km de um orçamento `PENDENTE`, e/ou aprova ou recusa (200); 409 se já tiver sido decidido ou se for aprovação sem itens |
+| `DELETE /veiculos/{veiculo_id}/orcamentos/{orcamento_id}` | **token** | Apaga um orçamento `PENDENTE` e os itens dele (204); 409 se já tiver sido decidido |
+| `PATCH /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/itens/{item_id}` | **token** | Corrige só os campos enviados de um item de orçamento `PENDENTE` (200, com o subtotal novo); 409 se o orçamento já tiver sido decidido |
+| `DELETE /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/itens/{item_id}` | **token** | Apaga um item de orçamento `PENDENTE` (204); 409 se o orçamento já tiver sido decidido |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/alertas` | **token** | Lista os alertas do orçamento, calculados na hora (200; lista vazia se não houver) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/manutencao` | **token** | Registra a manutenção feita a partir de um orçamento `APROVADO` (201); 409 se o orçamento não estiver aprovado ou já tiver manutenção |
 | `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo, da mais recente para a mais antiga, paginada (200; lista vazia se não houver) |
@@ -537,7 +540,7 @@ As rotas não escrevem SQL à mão. Cada peça tem um papel:
 | `api/regras.py` | Regras de negócio puras, usadas pelo schema e pela rota: `ano_valido`, `combustivel_valido`, `emissao_valida`, `calcular_subtotal`, `calcular_total`, `transicao_valida` e `inicio_janela` |
 | `api/comparacao.py` | Regras puras da comparação com a comunidade: `referencia_comunidade` (mediana, um valor por usuário, mínimo de usuários), `diferenca_percentual` e `gerar_comparacao` |
 | `api/models.py` | Models `Usuario`, `Veiculo`, `Oficina`, `CategoriaItem`, `Orcamento` e `ItemOrcamento` (SQLAlchemy): as tabelas descritas em Python, inclusive colunas internas e pessoais |
-| `api/schemas.py` | Schemas Pydantic: entrada (`VeiculoCriar`, `VeiculoAtualizar`, `UsuarioCriar`, `LoginEntrada`, `OrcamentoCriar`, `ItemOrcamentoCriar`, `OrcamentoStatusAtualizar`) e resposta (`VeiculoResposta`, `UsuarioResposta`, `TokenResposta`, `OrcamentoResposta`, `OrcamentoDetalheResposta`, `ItemOrcamentoResposta`) |
+| `api/schemas.py` | Schemas Pydantic: entrada (`VeiculoCriar`, `VeiculoAtualizar`, `UsuarioCriar`, `LoginEntrada`, `OrcamentoCriar`, `ItemOrcamentoCriar`, `OrcamentoAtualizar`, `ItemOrcamentoAtualizar`) e resposta (`VeiculoResposta`, `UsuarioResposta`, `TokenResposta`, `OrcamentoResposta`, `OrcamentoDetalheResposta`, `ItemOrcamentoResposta`) |
 | `api/main.py` | Rotas, as dependências `sessao_atual` e `usuario_atual` e a busca `buscar_orcamento_do_usuario` |
 
 ```
@@ -697,7 +700,8 @@ token → id do usuário → o orçamento existe, é do veículo da URL e o veí
 |---|---|---|
 | `OrcamentoCriar` | corpo do `POST` de orçamento | `id_oficina` > 0 (e de uma oficina do próprio usuário, conferido na rota); `data_emissao` não pode ser futura; `km` de 0 a 6.000.000; `extra = 'forbid'` |
 | `ItemOrcamentoCriar` | corpo do `POST` de item | `descricao` de 1 a 255 caracteres (sem espaços nas pontas); `quantidade` > 0; `valor_unitario` ≥ 0; ambos até 10 dígitos com 2 decimais, sem infinito nem `NaN`; `extra = 'forbid'` |
-| `OrcamentoStatusAtualizar` | corpo do `PATCH` de orçamento | só `status`, e só `APROVADO` ou `RECUSADO` (`Literal`); `extra = 'forbid'` |
+| `OrcamentoAtualizar` | corpo do `PATCH` de orçamento | `id_oficina`, `data_emissao`, `km` e `status`, todos opcionais, com as mesmas regras do `POST`; pelo menos um; `status` só `APROVADO` ou `RECUSADO` (`Literal`); valor `null` dá 422; `extra = 'forbid'` |
+| `ItemOrcamentoAtualizar` | corpo do `PATCH` de item | os campos do `POST` de item, todos opcionais, com as mesmas regras; pelo menos um; `null` dá 422; `extra = 'forbid'` |
 | `OrcamentoResposta` | resposta do `POST` e do `PATCH` de orçamento | lista branca: sem `criado_em`, `arquivo_url` e `texto_extraido` |
 | `ItemOrcamentoResposta` | cada item nas respostas | inclui o `subtotal`; sem `id_orcamento` |
 | `OrcamentoDetalheResposta` | resposta do `GET` de um orçamento | o orçamento, mais `itens` e `total` |
@@ -827,13 +831,71 @@ Respostas observadas:
 
 Decisões:
 
-- **Uma rota `PATCH` com o status no corpo,** em vez de `/aprovar` e `/recusar`: um schema e uma rota.
+- **Uma rota `PATCH` com o status no corpo,** em vez de `/aprovar` e `/recusar`: um schema e uma rota. Desde a Fase 5, o mesmo `PATCH` também corrige a oficina, a data e o km (ver [Corrigir ou apagar orçamento e item pendentes](#corrigir-ou-apagar-orçamento-e-item-pendentes)).
 - **O schema documenta a verdade:** o campo usa `Literal[APROVADO, RECUSADO]`, então o `/docs` mostra só as duas opções aceitas e `PENDENTE` dá 422 antes de chegar à rota.
-- **Regra de transição pura:** `transicao_valida(atual, novo)` em `api/regras.py` só aceita sair de `PENDENTE`. Ela cobre repetir a decisão e reabrir o orçamento numa função só.
+- **Regra de transição pura:** `transicao_valida(atual, novo)` em `api/regras.py` só aceita sair de `PENDENTE`. Ela cobre repetir a decisão e reabrir o orçamento numa função só. Com `novo` vazio (correção sem mudar o status), ela exige que o orçamento ainda esteja `PENDENTE`.
 - **404 antes do 409:** a rota primeiro confirma que o orçamento é do usuário. Se a regra de estado viesse antes, um intruso que recebesse 409 num orçamento alheio descobriria que ele existe e até que já foi decidido.
 - **Aprovar exige item:** aprovar total zero não faz sentido. A existência é conferida com `limit(1)`, sem carregar os itens.
 - **Aprovar não cria a manutenção:** a manutenção tem rota própria (ver [Histórico de manutenções](#histórico-de-manutenções)), porque a data e o km do serviço só existem depois que ele é feito.
 - **Trava da linha ao decidir:** o `PATCH` de status e o `POST` de item buscam o orçamento com `with_for_update(of=Orcamento)`. Uma segunda requisição sobre o mesmo orçamento espera a primeira gravar e então lê o estado novo (e recebe 409). O `GET` não trava: leitura não espera ninguém. O `of=` limita a trava à linha do orçamento; sem ele, o `join` travaria também a linha do veículo.
+
+### Corrigir ou apagar orçamento e item pendentes
+
+Enquanto o orçamento está `PENDENTE`, o dono pode corrigir o que digitou errado ou apagar o que não queria ter lançado (decisões D1, D3 e D6 da Fase 5). Depois de aprovado ou recusado, o orçamento e os itens não mudam mais.
+
+| Rota | O que faz |
+|---|---|
+| `PATCH .../orcamentos/{id}` | corrige `id_oficina`, `data_emissao` e `km` (só os enviados); pode trazer `status` junto, para corrigir e decidir na mesma requisição |
+| `DELETE .../orcamentos/{id}` | apaga o orçamento e os itens dele |
+| `PATCH .../orcamentos/{id}/itens/{id_item}` | corrige só os campos enviados do item; a resposta traz o subtotal novo |
+| `DELETE .../orcamentos/{id}/itens/{id_item}` | apaga o item |
+
+Exemplo de `PATCH /veiculos/9/orcamentos/15` (corrige o km e aprova):
+
+```json
+{"km": 31500, "status": "APROVADO"}
+```
+
+Exemplo de `PATCH /veiculos/9/orcamentos/15/itens/62`:
+
+```json
+{"quantidade": "1.00", "valor_unitario": "12.00"}
+```
+
+Resposta (200):
+
+```json
+{"id": 62, "id_categoria": 10, "descricao": "Pastilha de freio dianteira", "tipo": "PECA", "quantidade": "1.00", "valor_unitario": "12.00", "subtotal": "12.00"}
+```
+
+Respostas observadas:
+
+| Requisição | Status | Resultado |
+|---|---|---|
+| Dono corrige oficina, data ou km de orçamento `PENDENTE` | 200 | só os campos enviados mudam; o status continua `PENDENTE` |
+| Corrigir e aprovar (ou recusar) na mesma requisição | 200 | as duas mudanças gravadas juntas |
+| Corrigir e aprovar orçamento sem itens | 409 | `Não é possível alterar este orçamento.`; **nada** é gravado, nem a correção |
+| Qualquer mudança em orçamento `APROVADO` ou `RECUSADO` (corrigir, apagar, mexer em item) | 409 | `Não é possível alterar este orçamento.`; nada muda |
+| Oficina de outro usuário, sem dono ou inexistente | 422 | `Oficina inválida.`, a mesma resposta nos três casos |
+| Corpo vazio, `null` em qualquer campo, `status` `PENDENTE`, data futura, km fora do limite, campo extra (`id`, `id_veiculo`, `total`) | 422 | erro de validação; nada muda |
+| Dono apaga orçamento `PENDENTE` | 204 | orçamento e itens apagados; os outros orçamentos do veículo ficam |
+| Apagar o único orçamento de um veículo | 204 | depois disso, o `DELETE` do veículo deixa de dar 409 |
+| Dono corrige item | 200 | subtotal e total recalculados; categoria inexistente dá 422 (`Categoria inválida.`) |
+| Dono apaga item | 204 | os outros itens ficam; um orçamento que ficou sem itens não pode ser aprovado (409) |
+| Item de outro orçamento (do mesmo dono ou de outro usuário) pela URL deste orçamento | 404 | `Item não encontrado.`, igual a um item inexistente; nada muda |
+| Orçamento alheio, veículo alheio, ids que não combinam ou inexistentes | 404 | `Orçamento não encontrado.`, corpo idêntico; nada muda |
+| Sem token ou com token forjado | 401 | — |
+
+Decisões:
+
+- **Ordem das respostas:** 404 do orçamento (posse) → 404 do item → 409 (estado) → 422 (oficina ou categoria). Com corpo válido, o intruso recebe sempre o 404 do orçamento, sem saber se o item existe ou se o orçamento já foi decidido; corpo inválido dá 422 antes de qualquer consulta, igual para todo alvo.
+- **O item precisa ser daquele orçamento:** a consulta do item filtra pelo id do item **e** pelo orçamento já validado (`buscar_item_do_orcamento`). Passar o id de um item de outro orçamento, mesmo do próprio dono, dá 404.
+- **Tudo ou nada:** a correção e a decisão são gravadas no mesmo `commit`; se a aprovação for recusada (sem itens), a correção também não fica.
+- **Apagar o orçamento apaga os itens** na mesma transação, antes do orçamento. Um orçamento pendente não tem manutenção (só o aprovado tem), então nada mais aponta para ele.
+- **Trava da linha do orçamento:** as quatro rotas buscam o orçamento com `with_for_update(of=Orcamento)`, como o `POST` de item e a aprovação. Uma mudança que chega no meio da aprovação espera e recebe 409; um item cadastrado no meio da exclusão do orçamento espera e recebe 404, sem deixar item solto. As rotas não travam o veículo, então a ordem das travas continua a da exclusão de conta (veículo → orçamento), sem risco de uma esperar a outra.
+- **Recusa do banco não vira 500:** se o `commit` for recusado por uma restrição, a rota desfaz tudo, registra o erro no log (sem dados do usuário) e responde 409 ou 422.
+
+**Para o app.** Mostre os botões de editar e apagar só em orçamento `PENDENTE`. Depois de apagar o último item, avise que o orçamento precisa de pelo menos um item para ser aprovado.
 
 ### Alertas do orçamento
 
@@ -1040,6 +1102,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_paginacao.py` | as quatro listas paginadas: páginas juntas iguais à lista completa, fim da lista, padrão de 50, extremos aceitos, dados de outro usuário fora de toda página, total do orçamento igual ao do detalhe e parâmetros inválidos (zero, negativo, acima do teto, gigante, texto, `Infinity`, byte nulo) |
 | `test_oficinas.py` | cadastrar e listar oficinas: dono vindo do token, campos proibidos, nome, cidade e telefone inválidos, ordem alfabética com acento, oficina sem dono fora da lista, tokens forjados |
 | `test_aprovacao.py` | aprovação e o red team (R1 a R8), inclusive a corrida |
+| `test_orcamento_edicao.py` | corrigir e apagar orçamento e item pendentes: só os campos enviados, corrigir e decidir juntos (tudo ou nada), 409 depois da decisão, oficina e categoria inválidas, corpo inválido, item de outro orçamento, IDOR, tokens forjados, erro do banco sem 500 e as corridas com aprovação, cadastro de item e exclusão |
 | `test_alertas.py` | regras puras dos alertas: normalização da descrição, limite da mão de obra, duplicados, ordem e os orçamentos 3, 5 e 11 do seed |
 | `test_alertas_historico.py` | regras puras do preço acima do teto e da troca recente: limites, unitário × subtotal, troca mais recente, empate, intervalos só de meses e ordem final |
 | `test_manutencoes.py` | registrar e listar manutenções: regras de data e km, uma por orçamento, rajada simultânea, corpo adulterado, ids adulterados, tokens forjados, IDOR aninhado e lateral, ordem da lista e o `CHECK` do km no banco |
@@ -1278,7 +1341,7 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Teto de preço igual para todo veículo | a `precos_referencia` só se liga à categoria: para não dar falso alarme no Compass diesel, o teto fica folgado para o Gol (filtro de combustível: teto R$ 240 para peça de R$ 25 a 50) | etapa própria (coluna nova) |
 | Unidade do item × unidade da faixa | o teto é por unidade (litro, frasco, jogo); se a oficina lançar "par" ou galão, a comparação sai errada | com dados reais (upload) |
 | Faixas de preço são um retrato | pesquisadas em 05/11/2026 no varejo online; o fator 1,5 é decisão, não dado | fonte `HISTORICO`/`EXTERNO` |
-| Sem alteração ou exclusão de orçamentos e itens | só criar, listar e consultar | próximas etapas |
+| Orçamento decidido não muda | depois de aprovado ou recusado, um erro de digitação no orçamento ou num item não tem correção pela API (o histórico e a comparação com a comunidade usam esses valores) | aceito; revisar com o app |
 | Oficina sem alteração nem exclusão | um nome digitado errado fica como está; nomes repetidos são aceitos | quando o produto pedir |
 | Oficinas antigas sem dono | as 5 oficinas fictícias que já existiam continuam no banco sem dono, fora das listas; orçamentos antigos ainda apontam para elas e devolvem um `id_oficina` que não aparece no `GET /oficinas` (não há rota para ler o nome dela; o app precisa mostrar algo como "oficina não cadastrada") | limpeza manual, com autorização, se for preciso |
 | Manutenção só a partir de orçamento aprovado | um serviço feito antes de usar o app (sem orçamento) não entra no histórico; o banco exige `id_orcamento` | quando o produto pedir |
@@ -1415,6 +1478,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Sessão: token de renovação com rotação e detecção de reuso, logout com revogação imediata
 - [x] API: orçamentos e itens, com dono pelo veículo e total calculado
 - [x] API: aprovar ou recusar orçamento
+- [x] API: corrigir e apagar orçamento e item `PENDENTE`
 - [x] API: oficinas privadas por usuário, listagens (veículos, orçamentos com total, oficinas), `GET /usuarios/me` e 401/404/409 no `/openapi.json`
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
 - [x] Paginação nas listagens (`limite` e `deslocamento`)
