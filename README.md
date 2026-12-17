@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 971 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 970 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -90,7 +90,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 971 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 970 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -145,6 +145,8 @@ Já funcionam: `MAO_OBRA_ALTA`, `ITEM_DUPLICADO`, `VALOR_ZERADO`, `PRECO_ACIMA_M
 
 ![Diagrama do banco de dados](database/diagrama.png)
 
+O diagrama é do modelo original: ainda mostra a tabela `alertas` (removida) e não mostra as mudanças das migrações (por exemplo `sessoes`, `tokens_renovacao` e `oficinas.id_usuario`). A fonte atual é o `database/modelo.dbml`.
+
 | Tabela | Função |
 |---|---|
 | `usuarios` | Donos dos veículos |
@@ -154,7 +156,6 @@ Já funcionam: `MAO_OBRA_ALTA`, `ITEM_DUPLICADO`, `VALOR_ZERADO`, `PRECO_ACIMA_M
 | `itens_orcamento` | Cada linha do orçamento (peça ou mão de obra) |
 | `categorias_item` | Catálogo que padroniza os itens e guarda os intervalos de troca |
 | `precos_referencia` | Faixa de preço (mínimo e máximo) esperada por categoria |
-| `alertas` | Avisos gerados na análise de um orçamento |
 | `manutencoes` | Serviço realizado a partir de um orçamento aprovado |
 
 ### Decisões de modelagem
@@ -316,7 +317,7 @@ O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem
 As mudanças na estrutura do banco passam a ser feitas por migrações do Alembic, guardadas em `alembic/versions/` e aplicadas em ordem. O banco é criado pelo `schema.sql` e pelo `seed.sql`; a primeira migração (`162a0455a943`, "base: banco existente") está vazia e representa esse ponto de partida. O `schema.sql` já cria a tabela `alembic_version` com a última migração: um banco recém-criado por ele está na estrutura final e o `alembic upgrade head` não executa nada. Antes disso, o banco nascia sem a versão e o `upgrade` tentava refazer as migrações (o `docker compose up` com banco novo não subia a API). Um banco criado por um `schema.sql` mais antigo, sem a tabela, precisa registrar uma vez a versão **em que foi criado**, e não a `head`: o último `schema.sql` sem a tabela corresponde à `8328f58c2cce`. Registrar `head` num banco antigo pularia, sem aviso, as migrações que vieram depois.
 
 ```bash
-alembic current                 # mostra a versão atual: 8cc678661fb5 (head)
+alembic current                 # mostra a versão atual: b7e3c1d9a5f2 (head)
 alembic upgrade head            # banco existente: aplica as migrações que faltam
 alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alembic_version; depois, upgrade head
 ```
@@ -328,12 +329,14 @@ alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alemb
 | `5e1c7a9d2b40` | Cria a restrição `ck_manutencoes_km` (`km >= 0`) em `manutencoes`, como já existia no orçamento e no veículo; o `downgrade` apaga a restrição |
 | `8328f58c2cce` | Insere as 10 categorias de serviço (ids 31 a 40, grupo `SERVICOS`) e acerta a sequência do id para a próxima categoria não colidir com elas; o `downgrade` apaga essas 10 e é recusado pelo banco se algum item já usar uma delas. Só mexe em dados: o `seed.sql` e o `catalogo.sql` já trazem as mesmas linhas |
 | `8cc678661fb5` | Cria `oficinas.id_usuario` (aceita vazio), com a chave estrangeira `fk_oficinas_id_usuario` para `usuarios` e o índice `ix_oficinas_id_usuario`. Não apaga nem altera linhas: as oficinas que já existiam ficam sem dono. O `downgrade` remove a coluna, o que perde o dono das oficinas criadas depois (as linhas continuam) |
+| `434945a6f06e` | Cria `sessoes` e `tokens_renovacao`, com `ON DELETE CASCADE` nas duas chaves estrangeiras e nomes explícitos para as restrições e os índices. O `downgrade` apaga as duas tabelas: todo mundo precisa entrar de novo |
+| `b7e3c1d9a5f2` | Apaga a tabela `alertas`, que não era usada (os alertas são calculados a cada consulta), e os tipos `tipo_alerta` e `severidade_alerta`. As linhas que houvesse nela se perdem (em produção eram 0, contadas no Neon em 17/12/2026). O `downgrade` recria a tabela vazia, com os mesmos nomes de restrições e índice |
 
 O `schema.sql` é mantido igual ao resultado das migrações: toda migração nova troca também a versão gravada no fim dele, e o `tests/test_migracoes.py` falha se ela for diferente da última migração. Um banco criado do zero já fica na versão mais recente, enquanto um banco existente recebe `upgrade head`. Toda migração é testada antes em uma cópia do banco (`CREATE DATABASE bdrevisa_teste TEMPLATE bdrevisa_pd`), subindo, descendo e subindo de novo.
 
 O `alembic/env.py` lê a conexão da mesma `DATABASE_URL` do `.env` usada pela API, então o `alembic.ini` continua só com o endereço de exemplo e nenhuma senha vai para o repositório.
 
-**Atenção:** o model descreve `usuarios`, `veiculos`, `oficinas`, `categorias_item`, `orcamentos`, `itens_orcamento`, `precos_referencia` e `manutencoes`, mas ainda não `alertas`. Por isso o `alembic revision --autogenerate` hoje propõe apagar essa tabela. Migrações geradas automaticamente precisam sempre ser revisadas antes de rodar.
+**Atenção:** desde a `b7e3c1d9a5f2`, o model descreve todas as tabelas, e o `alembic check` não propõe mais apagar nenhuma. Ainda propõe apagar índices e comentários e refazer as chaves estrangeiras, porque o model não descreve índices, comentários nem `DEFERRABLE`. Por isso as migrações continuam escritas à mão, e uma gerada pelo `--autogenerate` precisa ser revisada antes de rodar.
 
 Com o servidor rodando, a documentação interativa da API fica em `http://127.0.0.1:8000/docs`.
 
@@ -490,7 +493,6 @@ Decisões:
 - **Login durante a exclusão:** se a senha conferiu no exato momento em que a conta estava sendo apagada, o login responde 401, e não 500.
 - **Sem migração:** a ordem de exclusão (manutenções e itens antes dos orçamentos, orçamentos antes dos veículos) fica na rota; as chaves estrangeiras continuam sem `ON DELETE CASCADE`, então apagar um veículo com orçamento pela rota de veículos continua dando 409. Só as sessões e os tokens de renovação vão por cascata, como já era.
 - **Criar orçamento trava o veículo primeiro:** a consulta do veículo usa `FOR KEY SHARE`, para a ordem das travas (veículo, depois oficina) ser sempre a mesma da exclusão e as duas não ficarem esperando uma pela outra.
-- **A tabela `alertas` antiga** (sem uso, sai na Fase 5) também é limpa (pelo orçamento ou pelo item da conta), para uma linha esquecida nela não travar a exclusão.
 
 **Para o app.** Peça a senha numa tela de confirmação. No 204, apague os dois tokens do aparelho e volte para a tela inicial. No 403, mostre "senha incorreta" sem deslogar; no 401, siga o fluxo normal de renovação e repita.
 
@@ -835,7 +837,7 @@ Decisões:
 
 ### Alertas do orçamento
 
-Os alertas apontam o que merece atenção antes de aprovar. São **calculados a cada consulta**, a partir dos itens atuais do orçamento, e não ficam gravados: enquanto o orçamento está `PENDENTE` os itens mudam, e um alerta gravado ficaria velho.
+Os alertas apontam o que merece atenção antes de aprovar. São **calculados a cada consulta**, a partir dos itens atuais do orçamento, e não ficam gravados: enquanto o orçamento está `PENDENTE` os itens mudam, e um alerta gravado ficaria velho. A tabela `alertas` do modelo original, que nunca foi usada, saiu na migração `b7e3c1d9a5f2`.
 
 ```
 GET .../alertas → buscar_orcamento_do_usuario (dono no WHERE) → montar_itens
@@ -1289,6 +1291,7 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Dado apagado ainda nos backups | o histórico de restauração do Neon guarda o banco por alguns dias; uma conta apagada continua lá até esse prazo vencer | aceito; citar na política de privacidade |
 | Sem limite de quantos registros uma conta cria | a paginação deixa cada leitura barata, mas uma conta ainda pode criar milhares de veículos, oficinas e orçamentos | limite por conta, antes de ter usuários reais |
 | Migração sem teste no CI | o CI cria o banco pelo `schema.sql`; o `upgrade` só roda de verdade na subida do contêiner (testado à mão em cópia local: subir, descer, subir) | passo de migração no CI |
+| Diagrama do banco desatualizado | o `database/diagrama.png` é do modelo original (mostra `alertas` e não mostra as mudanças das migrações); o `modelo.dbml` está atualizado | gerar a imagem de novo no dbdiagram.io |
 | Categorias sem rota de cadastro | o cliente só escolhe entre as que já existem no banco (vêm do `catalogo.sql` e das migrações) | quando o produto pedir |
 | Comunidade vazia no começo | a referência só aparece com 5 usuários do mesmo carro; até lá, só a faixa de mercado | com usuários reais |
 | "Mesmo carro" pelo texto digitado | `Gol` e `Gol G5` não se juntam; o ano não entra | catálogo de modelos (tabela FIPE) |
@@ -1416,6 +1419,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
 - [x] Paginação nas listagens (`limite` e `deslocamento`)
 - [x] Exclusão da conta (`DELETE /usuarios/me`): senha no corpo, limite por conta, todos os dados numa transação
+- [x] Tabela `alertas` sem uso removida por migração (os alertas são calculados a cada consulta)
 - [ ] Upload do orçamento e extração automática dos itens por IA (planejada)
 - [x] Rota `/` de status (nome e versão da API)
 - [x] Motor de alertas: alertas calculados a partir dos itens (mão de obra, duplicado, valor zerado)

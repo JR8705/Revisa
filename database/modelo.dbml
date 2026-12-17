@@ -30,22 +30,6 @@ Enum tipo_item {
   MAO_OBRA
 }
 
-Enum tipo_alerta {
-  TROCA_RECENTE
-  PRECO_ACIMA_MEDIA
-  MAO_OBRA_ALTA
-  ITEM_DUPLICADO
-  ITEM_GENERICO
-  CONSUMIVEL_CARO
-  VALOR_ZERADO
-}
-
-Enum severidade_alerta {
-  ALTA
-  MEDIA
-  BAIXA
-}
-
 Enum tipo_manutencao {
   PREVENTIVA
   CORRETIVA
@@ -207,20 +191,6 @@ Table itens_orcamento {
   indexes {
     id_orcamento
     id_categoria
-  }
-}
-
-Table alertas {
-  id integer [pk, increment]
-  id_orcamento integer [not null, ref: > orcamentos.id]
-  id_item integer [ref: > itens_orcamento.id, note: 'Nulo = alerta do orçamento inteiro (ex.: mão de obra alta)']
-  tipo tipo_alerta [not null]
-  severidade severidade_alerta [not null]
-  mensagem varchar(255) [not null]
-  criado_em timestamptz [not null, default: `now()`]
-
-  indexes {
-    id_orcamento
   }
 }
 

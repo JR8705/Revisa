@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (971 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (970 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -54,6 +54,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Exclusão da conta: senha, limite por conta antes do argon2, travas em ordem fixa, dono no `WHERE` de cada `DELETE` | 22 mutações medidas; as 22 derrubam testes (ver "Exclusão da conta") |
+| Tabela `alertas` removida sem deixar código apontando para ela; migração com volta igual ao banco antigo | 6 mutações medidas; as 6 derrubam testes (ver "A tabela `alertas` saiu") |
 | Comparação com a comunidade só agregada (mínimo de 5 usuários, mediana, um valor por usuário, dono fora) | 21 mutações medidas; 20 derrubam testes (ver "Comparação com a comunidade") |
 | `PROXIES_CONFIAVEIS=3` | medido em produção com e sem `X-Forwarded-For` forjado |
 | Consulta parametrizada | sqlmap no nível máximo: não injetável |
@@ -683,7 +684,7 @@ As duas últimas são mutações equivalentes. No logout, o `sessao_atual` já c
 5. **Ganhar uma sessão de uma conta que acabou de ser apagada**, fazendo login no meio da exclusão.
 6. **Mandar corpo malformado** (senha gigante, campo extra, tipo errado) para causar 500 ou gastar argon2 à toa.
 
-**O que foi feito.** Rota `DELETE /usuarios/me`, sem migração, com a senha no corpo (decisão D2), 403 para senha errada e limite de 5 tentativas por conta (D3), exclusão imediata e definitiva (D4). `test_exclusao_conta.py` confere o banco tabela por tabela (usuário, sessões, tokens, veículos, oficinas, orçamentos, itens, manutenções e a tabela `alertas` antiga) depois de cada resposta.
+**O que foi feito.** Rota `DELETE /usuarios/me`, sem migração, com a senha no corpo (decisão D2), 403 para senha errada e limite de 5 tentativas por conta (D3), exclusão imediata e definitiva (D4). `test_exclusao_conta.py` confere o banco tabela por tabela (usuário, sessões, tokens, veículos, oficinas, orçamentos, itens, manutenções e, até a Fase 5, a tabela `alertas` antiga) depois de cada resposta. A tabela saiu na Fase 5 (ver "A tabela `alertas` saiu"); desde então as duas mutações de alertas antigos da tabela abaixo não existem mais.
 
 **Defesa.**
 
@@ -714,6 +715,23 @@ As duas últimas são mutações equivalentes. No logout, o `sessao_atual` já c
 Uma 23ª mutação ("orçamentos de qualquer veículo", sem o dono na subconsulta) derrubou 1 teste e o detector de lixo, mas **comitou**: apagou os orçamentos do seed do banco de teste. O banco foi recriado do `schema.sql` + `seed.sql`, e essa mutação saiu da rodada repetível.
 
 **Revisão independente.** Uma revisão com contexto limpo (técnica e funcional), sem Crítico nem Alto. Corrigidos a partir dela: a ordem das travas na criação de orçamento (deadlock possível, conforme a ordem dos gatilhos no banco), alertas antigos ligados pelo item, testes que contam por ids guardados antes da exclusão. Ficaram registrados como limitação: `PATCH` de veículo no instante em que ele é apagado (hipótese, anterior a esta mudança) e a sessão não ser conferida de novo dentro da transação (quem apaga precisa da senha de qualquer jeito).
+
+### A tabela `alertas` saiu (Fase 5)
+
+**Cenário.** A tabela `alertas` veio do modelo original e nunca foi usada: os alertas são calculados a cada consulta. Ela não guardava nada útil, mas obrigava a exclusão de conta a limpar linhas dela (senão uma linha esquecida travaria a exclusão) e fazia o `--autogenerate` do Alembic propor apagá-la. O risco de tirar a tabela: deixar algum trecho do código ainda apontando para ela, e aí **toda** exclusão de conta viraria 500 em produção.
+
+**O que foi feito.** Migração `b7e3c1d9a5f2`: apaga a tabela e os tipos `tipo_alerta` e `severidade_alerta` (autorizado pelo Wellington em 17/12/2026, com 0 linhas contadas no Neon e backup antes do merge). No mesmo PR saíram a limpeza da tabela na exclusão de conta, o insert do `seed.sql` e as linhas do `schema.sql` e do `modelo.dbml`. A migração foi testada numa cópia do banco de teste com os 12 alertas do seed: subir, descer (a tabela volta vazia, com os mesmos nomes de restrições, índice, colunas e comentário) e subir de novo. O esquema migrado foi comparado, linha a linha, com o de um banco novo criado pelo `schema.sql`: nenhuma diferença.
+
+**Defesa.** O `test_migracoes.py` confere que a tabela e os dois tipos não existem no banco de teste (que o CI cria pelo `schema.sql`) e que a migração recria os nomes antigos na volta. Os testes da exclusão de conta passam pelo `DELETE` de verdade: um trecho que ainda toque na tabela derruba a rota.
+
+**Garantia.** Mutações medidas em 17/12/2026, uma por vez:
+
+| Mutação | Testes que caem |
+|---|---|
+| Exclusão de conta ainda apaga da tabela `alertas` | 9 (`test_exclusao_conta.py`) |
+| Tabela `alertas` continua no banco / tipo `tipo_alerta` / tipo `severidade_alerta` | 1 / 1 / 1 |
+| Migração sem o nome do índice ao recriar a tabela | 1 |
+| `schema.sql` com a versão anterior do Alembic | 1 |
 
 ## Catálogo público, login pelo navegador e CORS
 
@@ -776,7 +794,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 971 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 970 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -791,6 +809,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
 | Sessão: renovação com rotação e logout | `test_sessoes.py`, `test_auth.py`, `test_migracoes.py` |
 | Exclusão da conta | `test_exclusao_conta.py` |
+| Remoção da tabela `alertas` | `test_migracoes.py`, `test_exclusao_conta.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
 | Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
 
