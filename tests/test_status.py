@@ -20,6 +20,7 @@ def test_openapi_usa_nome_e_versao(client):
 
 ROTAS_COM_409 = {
     ("/usuarios", "post"),
+    ("/usuarios/me", "delete"),
     ("/veiculos/{id_veiculo}", "delete"),
     ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}", "patch"),
     ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens", "post"),

@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (927 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (971 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -40,6 +40,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | As regras padrão do gitleaks não pegavam URL de banco com senha | 🟠 Média | commit de teste | regra própria `url-com-senha` | PR #4 |
 | 2 bibliotecas com CVE publicada | 🟠 Média | pip-audit | versões atualizadas | PR #9 |
 | 7 vulnerabilidades HIGH no `pip` embutido na imagem | 🟠 Média | trivy | `pip` fora da imagem final | PR #9 |
+| Exclusão da conta × login e × criação de orçamento: 500 por chave estrangeira e deadlock possível pela ordem dos gatilhos | 🟡 Baixa (achado antes de publicar) | plano da rota e revisão independente; o do login reproduzido por teste | login confere a conta depois da trava; orçamento trava o veículo na consulta | Fase 4, antes do merge |
 | Erro 422 das regras fora do formato prometido no contrato | 🟡 Baixa | fuzzing | `erro_422` no formato padrão | PR #4 |
 | Cabeçalhos de segurança ausentes | 🟡 Baixa | ZAP passivo | middleware de cabeçalhos | PR #14 |
 
@@ -52,6 +53,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
 | Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
+| Exclusão da conta: senha, limite por conta antes do argon2, travas em ordem fixa, dono no `WHERE` de cada `DELETE` | 22 mutações medidas; as 22 derrubam testes (ver "Exclusão da conta") |
 | Comparação com a comunidade só agregada (mínimo de 5 usuários, mediana, um valor por usuário, dono fora) | 21 mutações medidas; 20 derrubam testes (ver "Comparação com a comunidade") |
 | `PROXIES_CONFIAVEIS=3` | medido em produção com e sem `X-Forwarded-For` forjado |
 | Consulta parametrizada | sqlmap no nível máximo: não injetável |
@@ -600,6 +602,7 @@ Estas ferramentas rodam no CI a cada push, e um achado bloqueia o merge:
 | **pip-audit** (bibliotecas com vulnerabilidade publicada) | 2 CVEs, em `dnspython` e `opentelemetry-api` | versões atualizadas no `requirements.txt` (PR #9) |
 | **trivy** (pacotes dentro da imagem Docker) | 7 vulnerabilidades HIGH, todas no `pip` que vinha embutido na imagem base | o `pip` saiu da imagem final (ele só é usado no estágio de build) e os pacotes do sistema são atualizados no build (PR #9) |
 | **gitleaks** (segredos no código e no histórico) | as regras padrão **não pegaram** uma URL de banco com senha num commit de teste | regra própria `url-com-senha` no `.gitleaks.toml`, no pre-commit e no CI (PR #4) |
+| **gitleaks**, de novo | as regras padrão também não pegariam uma linha `NOME_SENHA=valor`, o formato do arquivo local das contas de teste em produção (fora do Git, pelo `.gitignore`) | regra própria `variavel-senha` (Fase 4): testada com dois arquivos que devem ser barrados e quatro que não (`SENHA_ERRADA = "..."` em teste, valor entre `<>`, citação em texto); o histórico inteiro continua limpo |
 
 O segundo achado mostra o princípio por trás da correção: **o que não está na imagem não pode ser explorado**. A API não precisa instalar pacotes em produção, então o instalador de pacotes saiu.
 
@@ -669,6 +672,49 @@ As duas últimas são mutações equivalentes. No logout, o `sessao_atual` já c
 
 **Revisão independente.** Duas revisões com contexto limpo (técnica e funcional), sem Crítico nem Alto. Corrigidos a partir delas: a ordem das travas (deadlock reproduzido antes da correção), o `FOR NO KEY UPDATE` no login, o `no-store`, o teste que não conferia o teto de 90 dias e o guia do app (não repetir renovação sem resposta, 429 sem gastar o token, logout com token de acesso vencido).
 
+## Exclusão da conta
+
+**Cenário.** Até a Fase 4, o usuário não tinha como apagar os próprios dados (LGPD), e as contas de teste em produção só saíam direto pelo banco. Uma rota que apaga tudo é, ela mesma, um alvo. O atacante tentaria:
+
+1. **Apagar a conta de outra pessoa** com um token forjado, de sessão fechada ou com o `sid` de outra conta.
+2. **Apagar a conta com um token copiado**, sem saber a senha (celular destravado, aparelho compartilhado).
+3. **Descobrir a senha pela rota**, testando senhas em volume com um token válido.
+4. **Deixar lixo ou derrubar a rota** cadastrando veículo, orçamento ou item no mesmo instante da exclusão (corrida entre o `DELETE` dos filhos e o do pai).
+5. **Ganhar uma sessão de uma conta que acabou de ser apagada**, fazendo login no meio da exclusão.
+6. **Mandar corpo malformado** (senha gigante, campo extra, tipo errado) para causar 500 ou gastar argon2 à toa.
+
+**O que foi feito.** Rota `DELETE /usuarios/me`, sem migração, com a senha no corpo (decisão D2), 403 para senha errada e limite de 5 tentativas por conta (D3), exclusão imediata e definitiva (D4). `test_exclusao_conta.py` confere o banco tabela por tabela (usuário, sessões, tokens, veículos, oficinas, orçamentos, itens, manutenções e a tabela `alertas` antiga) depois de cada resposta.
+
+**Defesa.**
+
+- **Token e senha:** a rota exige o token de acesso (`sessao_atual`, sessão aberta e do dono) **e** a senha. Senha errada dá 403 e não apaga nada.
+- **Limite por conta, antes do argon2:** `tentativas.tentar` com a chave da conta, 5 a cada 15 minutos; o 429 sai sem conferir a senha, então nem a senha certa passa durante o bloqueio.
+- **Uma transação, travas em ordem fixa:** trava o usuário, depois os veículos, depois os orçamentos (`SELECT ... FOR UPDATE`), e só então apaga, dos filhos para o pai. Um cadastro concorrente da mesma conta espera a trava e, quando ela solta, cai na chave estrangeira (422) ou não acha mais o orçamento (404). Sem as travas, o cadastro que entra entre o `DELETE` dos filhos e o do pai quebra a chave estrangeira da exclusão (409).
+- **Mesma ordem de travas na criação de orçamento:** o `INSERT` de orçamento trava veículo e oficina pelos gatilhos da chave estrangeira, numa ordem que depende do nome interno de cada gatilho. A revisão independente apontou que, se no banco de produção a oficina viesse antes, criar um orçamento no mesmo instante da exclusão poderia dar deadlock (500). Hoje a criação trava o veículo já na consulta (`FOR KEY SHARE`, que não bloqueia outras leituras nem outros orçamentos do mesmo veículo); a ordem fica veículo → oficina dos dois lados, e o orçamento que esperou a exclusão recebe 404.
+- **Dono no `WHERE` de cada `DELETE`:** veículos, oficinas e orçamentos apagados são só os da conta do token; a conta vizinha é conferida intacta.
+- **Login no meio da exclusão:** `abrir_sessao` confere se a conta ainda existe depois de travar a linha; se sumiu, o login dá 401. Antes, a sessão nova batia na chave estrangeira e virava 500.
+- **Erro do banco vira 409**, com `rollback`: a exclusão é tudo ou nada.
+- **Corpo com `extra="forbid"` e senha de no máximo 128 caracteres:** campo extra, tipo errado ou senha gigante dão 422 sem ecoar a senha e sem gastar argon2.
+
+**Garantia.** Mutações medidas em 17/12/2026, rodando `test_exclusao_conta.py`, `test_sessoes.py`, `test_auth.py`, `test_orcamentos.py` e `test_status.py` (214 testes): 22 mutações, as 22 derrubam testes. A primeira rodada achou uma sem teste (o tratamento do erro do banco); o teste `test_falha_do_banco_desfaz_tudo_com_409` foi criado e a mutação, medida de novo.
+
+| Mutação | Testes que caem |
+|---|---|
+| Sem conferir a senha / senha errada com 401 | 3 / 2 |
+| Sem limite de tentativas / argon2 antes do 429 | 2 / 1 |
+| Sem a trava do usuário / dos veículos / dos orçamentos | 2 / 1 / 1 (os testes de corrida recebem 409) |
+| Criação de orçamento sem travar o veículo | 1 (o orçamento que esperou recebe 422 em vez de 404) |
+| Sem apagar alertas antigos / pelo item / manutenções / itens / oficinas | 1 / 1 / 2 / 4 / 5 |
+| Oficinas sem o dono no `WHERE` / veículos sem o dono no `WHERE` | 9 / 9 |
+| Sem checar a conta antes da senha / depois da trava | 1 / 1 |
+| Erro do banco sem virar 409 | 1 |
+| Login sem checar a conta apagada | 2 |
+| Corpo sem `extra="forbid"` / senha sem teto de 128 | 1 / 1 |
+
+Uma 23ª mutação ("orçamentos de qualquer veículo", sem o dono na subconsulta) derrubou 1 teste e o detector de lixo, mas **comitou**: apagou os orçamentos do seed do banco de teste. O banco foi recriado do `schema.sql` + `seed.sql`, e essa mutação saiu da rodada repetível.
+
+**Revisão independente.** Uma revisão com contexto limpo (técnica e funcional), sem Crítico nem Alto. Corrigidos a partir dela: a ordem das travas na criação de orçamento (deadlock possível, conforme a ordem dos gatilhos no banco), alertas antigos ligados pelo item, testes que contam por ids guardados antes da exclusão. Ficaram registrados como limitação: `PATCH` de veículo no instante em que ele é apagado (hipótese, anterior a esta mudança) e a sessão não ser conferida de novo dentro da transação (quem apaga precisa da senha de qualquer jeito).
+
 ## Catálogo público, login pelo navegador e CORS
 
 **Cenário.** Um aplicativo de terceiros (o primeiro foi um cliente em Expo Snack, que roda também no navegador) precisa listar o catálogo de categorias sem login e, depois, cadastrar e entrar pelo `POST /usuarios` e `POST /login`. O navegador só entrega a resposta de outro domínio se a API autorizar por CORS. Uma autorização larga demais (todos os métodos, o cabeçalho `Authorization`, credenciais) deixaria qualquer site chamar as rotas do usuário a partir do navegador dele.
@@ -706,7 +752,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 |---|---|---|
 | 🟠 Contador de tentativas na memória do processo | zera a cada deploy, reinício ou vez que o plano gratuito acorda o serviço; não é dividido entre processos (só vale com uma instância) | armazenamento externo, quando houver mais de uma instância |
 | 🟠 `PROXIES_CONFIAVEIS` depende da hospedagem | se a cadeia de proxies mudar, o limite por IP passa a dividir contador (a menos) ou a aceitar IP forjado (a mais) | medir de novo a cada mudança de hospedagem, plano ou domínio |
-| 🟠 Sem rota para apagar a conta | o usuário não consegue apagar os próprios dados; contas de teste em produção são limpas direto no banco | antes de ter usuários reais |
+| 🟡 Exclusão de conta sem volta | a conta some na hora (D4); quem tiver o token **e** a senha apaga tudo, sem prazo de arrependimento. Os dados ainda ficam no histórico de restauração do Neon até o prazo dele vencer | aceito; prazo de arrependimento se o produto pedir |
 | 🟡 5 senhas erradas bloqueiam o e-mail de outra pessoa por 15 min | quem sabe o e-mail de alguém consegue atrapalhar o login dessa pessoa | aceito: é o custo do limite por e-mail |
 | 🟡 Fila do semáforo do argon2 sem tempo máximo | uma rajada longa deixa pedidos legítimos esperando sem resposta; não foi medido com a CPU de produção | junto com o limite externo |
 | 🟡 Duas renovações ao mesmo tempo derrubam a sessão | a detecção de reuso não tem tolerância (D3): um app que renove em paralelo desloga o próprio usuário | regra do app: renovar uma vez por vez |
@@ -723,14 +769,14 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 Comparação sem índice | a marca e o modelo são normalizados na hora, em toda consulta; com muitos orçamentos a rota fica cara | coluna normalizada e índice quando o volume crescer |
 | 🟡 Imagens base por tag | ver "Cadeia de suprimentos" | depois do marco |
 | 🟡 `GET /categorias` aberto a qualquer origem | qualquer site ou script lê o catálogo e pode chamar a rota em volume (sem limite por IP nessa rota); o catálogo não tem dado pessoal | limite por IP na rota se o volume crescer |
-| 🟡 Contas criadas por aplicativo de terceiros | o cadastro aceita pedido de qualquer site; contas criadas assim vão para produção (o primeiro cliente foi um trabalho acadêmico em Expo Snack), sem rota para apagá-las | rota de apagar conta antes de divulgar o aplicativo; até lá, limpeza pelo banco |
+| 🟡 Contas criadas por aplicativo de terceiros | o cadastro aceita pedido de qualquer site; contas criadas assim vão para produção (o primeiro cliente foi um trabalho acadêmico em Expo Snack); o dono da conta pode apagá-la (`DELETE /usuarios/me`), mas a conta abandonada fica | aceito; limpeza de contas paradas, se o volume crescer |
 
 ## Como reproduzir
 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 927 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 971 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -744,6 +790,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
 | Sessão: renovação com rotação e logout | `test_sessoes.py`, `test_auth.py`, `test_migracoes.py` |
+| Exclusão da conta | `test_exclusao_conta.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
 | Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
 

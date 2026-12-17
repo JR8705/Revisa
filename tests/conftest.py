@@ -68,6 +68,7 @@ def limite_folgado(monkeypatch):
         "LIMITE_LOGIN_IP",
         "LIMITE_CADASTRO_IP",
         "LIMITE_RENOVACAO_IP",
+        "LIMITE_EXCLUSAO_CONTA",
     ):
         monkeypatch.setattr(f"api.main.{nome}", 10_000)
     yield

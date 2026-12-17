@@ -5,7 +5,16 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Respo
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import String, delete, func, literal, select, update
+from sqlalchemy import (
+    String,
+    column,
+    delete,
+    func,
+    literal,
+    select,
+    table,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,10 +25,12 @@ from api.config import (
     DESLOCAMENTO_MAXIMO,
     DIAS_CONTA_COMUNIDADE,
     JANELA_CADASTRO,
+    JANELA_EXCLUSAO,
     JANELA_LOGIN,
     JANELA_RENOVACAO,
     JWT_EXPIRA_EM_MINUTOS,
     LIMITE_CADASTRO_IP,
+    LIMITE_EXCLUSAO_CONTA,
     LIMITE_LOGIN_EMAIL,
     LIMITE_LOGIN_IP,
     LIMITE_RENOVACAO_IP,
@@ -66,6 +77,7 @@ from api.schemas import (
     AlertaResposta,
     CategoriaResposta,
     ComparacaoItemResposta,
+    ContaApagar,
     ErroResposta,
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
@@ -100,6 +112,7 @@ from api.seguranca import (
 
 HASH_FALSO = gerar_hash("qualquer-coisa")
 MSG_MANUTENCAO_REPETIDA = "Este orçamento já tem manutenção registrada."
+ALERTAS_ANTIGOS = table("alertas", column("id_orcamento"), column("id_item"))
 IdCaminho = Annotated[int, Path(gt=0, le=2147483647)]
 Limite = Annotated[
     int,
@@ -469,20 +482,32 @@ def usuario_login(dados_usuario: LoginEntrada, request: Request, response: Respo
     tentativas.devolver(chave_ip)
 
     with Session(engine) as session:
-        id_sessao, token_renovacao = abrir_sessao(session, usuario.id)
+        sessao_aberta_agora = abrir_sessao(session, usuario.id)
+
+        if sessao_aberta_agora is None:
+            raise HTTPException(
+                status_code=401,
+                detail="E-mail ou senha incorretos.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         session.commit()
 
+    id_sessao, token_renovacao = sessao_aberta_agora
     response.headers["Cache-Control"] = "no-store"
     return resposta_tokens(usuario.id, id_sessao, token_renovacao)
 
 
 def abrir_sessao(session, id_usuario):
     agora = datetime.now(UTC)
-    session.execute(
+    existe = session.scalar(
         select(Usuario.id)
         .where(Usuario.id == id_usuario)
         .with_for_update(key_share=True)
     )
+    if existe is None:
+        return None
+
     session.execute(
         delete(Sessao).where(
             Sessao.id_usuario == id_usuario,
@@ -628,6 +653,80 @@ def get_usuario_me(id_usuario_validado: IdUsuario):
         return usuario
 
 
+def apagar_dados_da_conta(session, id_usuario):
+    veiculos = select(Veiculo.id).where(Veiculo.id_usuario == id_usuario)
+    session.execute(veiculos.with_for_update())
+
+    orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
+    session.execute(orcamentos.with_for_update())
+
+    itens = select(ItemOrcamento.id).where(ItemOrcamento.id_orcamento.in_(orcamentos))
+    session.execute(
+        delete(ALERTAS_ANTIGOS).where(
+            ALERTAS_ANTIGOS.c.id_orcamento.in_(orcamentos)
+            | ALERTAS_ANTIGOS.c.id_item.in_(itens)
+        )
+    )
+    session.execute(delete(Manutencao).where(Manutencao.id_orcamento.in_(orcamentos)))
+    session.execute(
+        delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
+    )
+    session.execute(delete(Orcamento).where(Orcamento.id.in_(orcamentos)))
+    session.execute(delete(Veiculo).where(Veiculo.id_usuario == id_usuario))
+    session.execute(delete(Oficina).where(Oficina.id_usuario == id_usuario))
+    session.execute(delete(Usuario).where(Usuario.id == id_usuario))
+
+
+@app.delete(
+    "/usuarios/me",
+    status_code=204,
+    responses={
+        **erros(401, 409),
+        403: {"model": ErroResposta, "description": "Senha incorreta."},
+    },
+)
+def usuario_apagar(dados_conta: ContaApagar, id_usuario_validado: IdUsuario):
+
+    chave_conta = ("exclusao-conta", id_usuario_validado)
+
+    espera = tentativas.tentar([(chave_conta, LIMITE_EXCLUSAO_CONTA, JANELA_EXCLUSAO)])
+    if espera > 0:
+        raise erro_429(espera)
+
+    with Session(engine) as session:
+        senha_hash = session.scalar(
+            select(Usuario.senha_hash).where(Usuario.id == id_usuario_validado)
+        )
+
+    if senha_hash is None:
+        raise token_invalido()
+
+    if not verificar_senha(dados_conta.senha, senha_hash):
+        raise HTTPException(status_code=403, detail="Senha incorreta.")
+
+    with Session(engine) as session:
+        usuario = session.scalar(
+            select(Usuario.id)
+            .where(Usuario.id == id_usuario_validado)
+            .with_for_update()
+        )
+
+        if usuario is None:
+            raise token_invalido()
+
+        try:
+            apagar_dados_da_conta(session, usuario)
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("DELETE /usuarios/me", e)
+            raise HTTPException(
+                status_code=409,
+                detail="Não foi possível apagar a conta agora. Tente de novo.",
+            ) from None
+
+
 @app.post(
     "/oficinas", response_model=OficinaResposta, status_code=201, responses=erros(401)
 )
@@ -680,9 +779,9 @@ def orcamento_criar(
 
     with Session(engine) as session:
         veiculo = session.scalars(
-            select(Veiculo).where(
-                Veiculo.id == id_veiculo, Veiculo.id_usuario == id_usuario
-            )
+            select(Veiculo)
+            .where(Veiculo.id == id_veiculo, Veiculo.id_usuario == id_usuario)
+            .with_for_update(read=True, key_share=True)
         ).first()
 
         if not veiculo:
