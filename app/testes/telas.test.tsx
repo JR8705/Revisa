@@ -1,5 +1,6 @@
 import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 
+import { cliente } from '../src/sessao/contexto';
 import { resposta, tokens } from './apoio';
 
 const mockCofre = new Map<string, string>();
@@ -38,6 +39,11 @@ beforeEach(() => {
   globalThis.fetch = servidor() as unknown as typeof fetch;
 });
 
+afterEach(async () => {
+  globalThis.fetch = servidor() as unknown as typeof fetch;
+  await cliente.sair().catch(() => {});
+});
+
 test('sem sessão guardada: abre no login', async () => {
   await renderRouter(ROTAS, { initialUrl: '/' });
   expect(await screen.findByText('Entrar')).toBeTruthy();
@@ -57,6 +63,8 @@ test('com sessão guardada: abre direto na tela inicial', async () => {
   mockCofre.set('revisa.refresh_token', 'renovacao-0');
   await renderRouter(ROTAS, { initialUrl: '/' });
   expect(await screen.findByText(`Olá, ${USUARIO.nome}`)).toBeTruthy();
+  const caminhos = (globalThis.fetch as jest.Mock).mock.calls.map(([url]) => new URL(url).pathname);
+  expect(caminhos).toEqual(['/login/renovar', '/usuarios/me']);
 });
 
 test('sair volta para o login', async () => {
@@ -89,15 +97,28 @@ test('erro do servidor ao abrir: aviso e "Tentar de novo", sem mandar para o log
   const comum = servidor();
   let fora = true;
   globalThis.fetch = jest.fn(async (url: string, opcoes?: { method?: string }) =>
-    fora ? resposta(503, { detail: 'Fora do ar.' }) : comum(url, opcoes),
+    fora && new URL(url).pathname === '/usuarios/me' ? resposta(503, { detail: 'Fora do ar.' }) : comum(url, opcoes),
   ) as unknown as typeof fetch;
   await renderRouter(ROTAS, { initialUrl: '/' });
   expect(await screen.findByText('Fora do ar.')).toBeTruthy();
   expect(screen.queryByText('Entrar')).toBeNull();
-  expect(mockCofre.get('revisa.refresh_token')).toBe('renovacao-0');
+  expect(mockCofre.get('revisa.refresh_token')).toBe('renovacao-1');
   fora = false;
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar de novo' }));
   expect(await screen.findByText(`Olá, ${USUARIO.nome}`)).toBeTruthy();
+});
+
+test('erro do servidor na renovação ao abrir: pede a senha, sem repetir a renovação', async () => {
+  mockCofre.set('revisa.refresh_token', 'renovacao-0');
+  const comum = servidor();
+  globalThis.fetch = jest.fn(async (url: string, opcoes?: { method?: string }) =>
+    new URL(url).pathname === '/login/renovar' ? resposta(503, { detail: 'Fora do ar.' }) : comum(url, opcoes),
+  ) as unknown as typeof fetch;
+  await renderRouter(ROTAS, { initialUrl: '/' });
+  expect(await screen.findByText('Entrar')).toBeTruthy();
+  const caminhos = (globalThis.fetch as jest.Mock).mock.calls.map(([url]) => new URL(url).pathname);
+  expect(caminhos).toEqual(['/login/renovar']);
+  expect(mockCofre.size).toBe(0);
 });
 
 test('depois do cadastro mostra a tela inicial', async () => {

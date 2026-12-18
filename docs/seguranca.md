@@ -889,7 +889,7 @@ Aplicativos nativos não passam por CORS: para eles a proteção continua sendo 
   - Dependabot semanal;
   - `actions/setup-node` fixado por SHA conferido (v7.2.0).
 
-**Garantia.** `tests/test_cors_aplicativo.py` (45 testes), `tests/test_tipos_do_app.py` (6) e `app/testes` (56 testes do jest). Mutações medidas em 18/12/2026, uma por vez, depois das correções da revisão: 27 no total (7 na API, 20 no app), e todas derrubam testes ou o lint. Três sobreviveram na primeira medição e passaram a cair depois de o teste ganhar um caso novo (marcadas abaixo).
+**Garantia.** `tests/test_cors_aplicativo.py` (45 testes), `tests/test_tipos_do_app.py` (6) e `app/testes` (57 testes do jest). Mutações medidas em 18/12/2026, uma por vez, depois das correções da revisão: 27 no total (7 na API, 20 no app), e todas derrubam testes ou o lint. Três sobreviveram na primeira medição e passaram a cair depois de o teste ganhar um caso novo (marcadas abaixo).
 
 | Mutação | Resultado |
 |---|---|
