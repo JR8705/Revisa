@@ -257,15 +257,48 @@ class ManutencaoCriar(BaseModel):
         return data
 
 
+class ManutencaoAvulsaCriar(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    data: date
+    km: int = Field(ge=0, le=6000000)
+    tipo: TipoManutencaoEnum
+    descricao: Texto = Field(min_length=1, max_length=255)
+    categorias: list[Annotated[int, Field(gt=0, le=2147483647)]] = Field(
+        min_length=1, max_length=20
+    )
+
+    @field_validator("data")
+    @classmethod
+    def verificar_data(cls, data: date) -> date:
+
+        if not emissao_valida(data):
+            raise ValueError(
+                "A data da manutenção não pode ser maior que a data atual."
+            )
+        return data
+
+    @field_validator("categorias")
+    @classmethod
+    def verificar_categorias(cls, categorias: list[int]) -> list[int]:
+
+        if len(set(categorias)) != len(categorias):
+            raise ValueError("Categoria repetida.")
+        return categorias
+
+
 class ManutencaoResposta(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    id_orcamento: int
+    id_veiculo: int
+    id_orcamento: int | None
     data: date
     km: int
     tipo: TipoManutencaoEnum
     status: StatusManutencaoEnum
+    descricao: str | None
+    categorias: list[int] = []
 
 
 class UsuarioResposta(BaseModel):

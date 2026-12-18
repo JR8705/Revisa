@@ -12,6 +12,7 @@ from api.main import abrir_sessao, app, sessao_atual
 from api.models import (
     ItemOrcamento,
     Manutencao,
+    ManutencaoCategoria,
     Oficina,
     Orcamento,
     Sessao,
@@ -52,6 +53,7 @@ def dados_da_conta(id_usuario):
     veiculos = select(Veiculo.id).where(Veiculo.id_usuario == id_usuario)
     orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
     sessoes = select(Sessao.id).where(Sessao.id_usuario == id_usuario)
+    manutencoes = select(Manutencao.id).where(Manutencao.id_veiculo.in_(veiculos))
     contagens = {
         "usuarios": (Usuario, Usuario.id == id_usuario),
         "sessoes": (Sessao, Sessao.id_usuario == id_usuario),
@@ -60,7 +62,11 @@ def dados_da_conta(id_usuario):
         "oficinas": (Oficina, Oficina.id_usuario == id_usuario),
         "orcamentos": (Orcamento, Orcamento.id.in_(orcamentos)),
         "itens": (ItemOrcamento, ItemOrcamento.id_orcamento.in_(orcamentos)),
-        "manutencoes": (Manutencao, Manutencao.id_orcamento.in_(orcamentos)),
+        "manutencoes": (Manutencao, Manutencao.id_veiculo.in_(veiculos)),
+        "categorias_manutencao": (
+            ManutencaoCategoria,
+            ManutencaoCategoria.id_manutencao.in_(manutencoes),
+        ),
     }
     with Session(engine) as s:
         return {
@@ -84,8 +90,11 @@ def ids_da_conta(id_usuario):
         "oficinas": select(Oficina.id).where(Oficina.id_usuario == id_usuario),
         "orcamentos": orcamentos,
         "itens": itens,
-        "manutencoes": select(Manutencao.id).where(
-            Manutencao.id_orcamento.in_(orcamentos)
+        "manutencoes": select(Manutencao.id).where(Manutencao.id_veiculo.in_(veiculos)),
+        "categorias_manutencao": select(ManutencaoCategoria.id_manutencao).where(
+            ManutencaoCategoria.id_manutencao.in_(
+                select(Manutencao.id).where(Manutencao.id_veiculo.in_(veiculos))
+            )
         ),
     }
     with Session(engine) as s:
@@ -102,6 +111,7 @@ def restantes(ids):
         "orcamentos": Orcamento.id,
         "itens": ItemOrcamento.id,
         "manutencoes": Manutencao.id,
+        "categorias_manutencao": ManutencaoCategoria.id_manutencao,
     }
     with Session(engine) as s:
         return {
@@ -122,6 +132,7 @@ def conta_vazia():
             "orcamentos",
             "itens",
             "manutencoes",
+            "categorias_manutencao",
         )
     }
 
@@ -140,6 +151,18 @@ def conta_completa(client, fabrica):
     r = client.post(
         f"/veiculos/{id_veiculo}/orcamentos/{id_aprovado}/manutencao",
         json={"data": date.today().isoformat(), "km": 31000, "tipo": "PREVENTIVA"},
+        headers=headers,
+    )
+    assert r.status_code == 201, r.text
+    r = client.post(
+        f"/veiculos/{id_veiculo}/manutencoes",
+        json={
+            "data": date.today().isoformat(),
+            "km": 30000,
+            "tipo": "PREVENTIVA",
+            "descricao": "Troca de óleo",
+            "categorias": [fabrica.id_categoria],
+        },
         headers=headers,
     )
     assert r.status_code == 201, r.text
@@ -378,6 +401,37 @@ def test_exclusao_espera_orcamento_sendo_criado(client, fabrica):
                 "VALUES (:veiculo, :oficina, CURRENT_DATE, 1000)"
             ),
             {"veiculo": id_veiculo, "oficina": id_oficina},
+        )
+        fio.start()
+        assert esperar_bloqueio()
+        conexao.commit()
+    fio.join(timeout=30)
+
+    assert resultado == {"status": 204}
+    assert dados_da_conta(id_usuario) == conta_vazia()
+
+
+def test_exclusao_espera_manutencao_sem_orcamento_sendo_lancada(client, fabrica):
+    headers = fabrica.usuario()
+    id_usuario = id_do_token(headers)
+    id_veiculo = fabrica.veiculo(headers)
+    fio, resultado = apagar_em_paralelo(client, headers)
+
+    with engine.connect() as conexao:
+        id_manutencao = conexao.scalar(
+            text(
+                "INSERT INTO manutencoes (id_veiculo, data, km, tipo, descricao) "
+                "VALUES (:veiculo, CURRENT_DATE, 1000, 'PREVENTIVA', 'Troca') "
+                "RETURNING id"
+            ),
+            {"veiculo": id_veiculo},
+        )
+        conexao.execute(
+            text(
+                "INSERT INTO manutencoes_categorias (id_manutencao, id_categoria) "
+                "VALUES (:id, :categoria)"
+            ),
+            {"id": id_manutencao, "categoria": fabrica.id_categoria},
         )
         fio.start()
         assert esperar_bloqueio()

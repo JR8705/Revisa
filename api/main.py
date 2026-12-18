@@ -50,6 +50,7 @@ from api.models import (
     CategoriaItem,
     ItemOrcamento,
     Manutencao,
+    ManutencaoCategoria,
     Oficina,
     Orcamento,
     PrecoReferencia,
@@ -81,6 +82,7 @@ from api.schemas import (
     ItemOrcamentoCriar,
     ItemOrcamentoResposta,
     LoginEntrada,
+    ManutencaoAvulsaCriar,
     ManutencaoCriar,
     ManutencaoResposta,
     OficinaCriar,
@@ -402,7 +404,10 @@ def veiculo_delete(id_veiculo: IdCaminho, id_usuario_validado: IdUsuario):
             avisar_erro_banco("DELETE /veiculos", e)
             raise HTTPException(
                 status_code=409,
-                detail="Veículo possui orçamentos vinculados. Não é possível apagar o veículo.",
+                detail=(
+                    "Veículo possui orçamentos ou manutenções vinculados. "
+                    "Não é possível apagar o veículo."
+                ),
             ) from None
 
 
@@ -659,7 +664,7 @@ def apagar_dados_da_conta(session, id_usuario):
     orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
     session.execute(orcamentos.with_for_update())
 
-    session.execute(delete(Manutencao).where(Manutencao.id_orcamento.in_(orcamentos)))
+    session.execute(delete(Manutencao).where(Manutencao.id_veiculo.in_(veiculos)))
     session.execute(
         delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
     )
@@ -1236,7 +1241,19 @@ def get_alertas(
                 Orcamento.data_emissao <= orcamento.data_emissao,
             )
         ).all()
-        for id_categoria, data_emissao, km in linhas_historico:
+        linhas_sem_orcamento = session.execute(
+            select(ManutencaoCategoria.id_categoria, Manutencao.data, Manutencao.km)
+            .join(Manutencao)
+            .where(
+                Manutencao.id_veiculo == orcamento.id_veiculo,
+                Manutencao.id_orcamento.is_(None),
+                Manutencao.data <= orcamento.data_emissao,
+            )
+        ).all()
+        for id_categoria, data_emissao, km in [
+            *linhas_historico,
+            *linhas_sem_orcamento,
+        ]:
             historico.append(
                 {"id_categoria": id_categoria, "data_emissao": data_emissao, "km": km}
             )
@@ -1344,8 +1361,17 @@ def manutencao_criar(
 ):
 
     with Session(engine) as session:
+        veiculo = session.scalars(
+            select(Veiculo)
+            .where(Veiculo.id == id_veiculo, Veiculo.id_usuario == id_usuario_validado)
+            .with_for_update(read=True, key_share=True)
+        ).first()
+
+        if not veiculo:
+            raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+
         orcamento = buscar_orcamento_do_usuario(
-            session, id_veiculo, id_orcamento, id_usuario_validado, travar=True
+            session, veiculo.id, id_orcamento, id_usuario_validado, travar=True
         )
 
         if not orcamento:
@@ -1375,7 +1401,9 @@ def manutencao_criar(
             )
 
         manutencao = Manutencao(
-            id_orcamento=orcamento.id, **dados_manutencao.model_dump()
+            id_veiculo=orcamento.id_veiculo,
+            id_orcamento=orcamento.id,
+            **dados_manutencao.model_dump(),
         )
         session.add(manutencao)
 
@@ -1415,11 +1443,110 @@ def get_manutencoes(
         if not veiculo:
             raise HTTPException(status_code=404, detail="Veículo não encontrado.")
 
-        return session.scalars(
+        manutencoes = session.scalars(
             select(Manutencao)
-            .join(Orcamento)
-            .where(Orcamento.id_veiculo == veiculo.id)
+            .where(Manutencao.id_veiculo == veiculo.id)
             .order_by(Manutencao.data.desc(), Manutencao.id.desc())
             .limit(limite)
             .offset(deslocamento)
         ).all()
+
+        categorias = {m.id: [] for m in manutencoes}
+        for id_manutencao, id_categoria in session.execute(
+            select(ManutencaoCategoria.id_manutencao, ManutencaoCategoria.id_categoria)
+            .where(ManutencaoCategoria.id_manutencao.in_(list(categorias)))
+            .order_by(ManutencaoCategoria.id_categoria)
+        ):
+            categorias[id_manutencao].append(id_categoria)
+
+        return [manutencao_resposta(m, categorias[m.id]) for m in manutencoes]
+
+
+def manutencao_resposta(manutencao, categorias):
+
+    resposta = ManutencaoResposta.model_validate(manutencao)
+    resposta.categorias = categorias
+    return resposta
+
+
+@app.post(
+    "/veiculos/{id_veiculo}/manutencoes",
+    response_model=ManutencaoResposta,
+    status_code=201,
+    responses=erros(401, 404),
+)
+def manutencao_avulsa_criar(
+    id_veiculo: IdCaminho,
+    dados_manutencao: ManutencaoAvulsaCriar,
+    id_usuario_validado: IdUsuario,
+):
+
+    dados = dados_manutencao.model_dump()
+    ids_categorias = sorted(dados.pop("categorias"))
+
+    with Session(engine) as session:
+        veiculo = session.scalars(
+            select(Veiculo)
+            .where(Veiculo.id == id_veiculo, Veiculo.id_usuario == id_usuario_validado)
+            .with_for_update(read=True, key_share=True)
+        ).first()
+
+        if not veiculo:
+            raise HTTPException(status_code=404, detail="Veículo não encontrado.")
+
+        existentes = session.scalar(
+            select(func.count())
+            .select_from(CategoriaItem)
+            .where(CategoriaItem.id.in_(ids_categorias))
+        )
+
+        if existentes != len(ids_categorias):
+            raise erro_422("Categoria inválida.", "categorias")
+
+        manutencao = Manutencao(id_veiculo=veiculo.id, **dados)
+
+        try:
+            session.add(manutencao)
+            session.flush()
+            session.add_all(
+                ManutencaoCategoria(
+                    id_manutencao=manutencao.id, id_categoria=id_categoria
+                )
+                for id_categoria in ids_categorias
+            )
+            session.commit()
+
+        except IntegrityError as e:
+            session.rollback()
+            avisar_erro_banco("POST /manutencoes", e)
+            raise erro_422("Categoria inválida.", "categorias") from None
+
+        session.refresh(manutencao)
+        return manutencao_resposta(manutencao, ids_categorias)
+
+
+@app.delete(
+    "/veiculos/{id_veiculo}/manutencoes/{id_manutencao}",
+    status_code=204,
+    responses=erros(401, 404),
+)
+def manutencao_apagar(
+    id_veiculo: IdCaminho, id_manutencao: IdCaminho, id_usuario_validado: IdUsuario
+):
+
+    with Session(engine) as session:
+        manutencao = session.scalars(
+            select(Manutencao)
+            .join(Veiculo, Veiculo.id == Manutencao.id_veiculo)
+            .where(
+                Manutencao.id == id_manutencao,
+                Manutencao.id_veiculo == id_veiculo,
+                Veiculo.id_usuario == id_usuario_validado,
+            )
+        ).first()
+
+        if not manutencao:
+            raise HTTPException(status_code=404, detail="Manutenção não encontrada.")
+
+        session.execute(delete(Manutencao).where(Manutencao.id == manutencao.id))
+        session.commit()

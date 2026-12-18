@@ -5,7 +5,7 @@ BEGIN;
 
 -- ATENÇÃO: apaga todos os dados. Usar só no banco de desenvolvimento.
 TRUNCATE TABLE
-  manutencoes, itens_orcamento, precos_referencia,
+  manutencoes_categorias, manutencoes, itens_orcamento, precos_referencia,
   orcamentos, categorias_item, oficinas, veiculos, usuarios
 RESTART IDENTITY CASCADE;
 
@@ -235,14 +235,14 @@ INSERT INTO itens_orcamento (id, id_orcamento, id_categoria, descricao, tipo, qu
 
 -- DADOS: MANUTENÇÕES (só de orçamentos APROVADOS)
 
-INSERT INTO manutencoes (id, id_orcamento, data, km, tipo, status) VALUES
-(1, 1,  '2025-11-10',  90000, 'PREVENTIVA', 'CONCLUIDA'),
-(2, 4,  '2026-04-05',  35000, 'PREVENTIVA', 'CONCLUIDA'),
-(3, 6,  '2026-02-10',  62000, 'CORRETIVA',  'CONCLUIDA'),
-(4, 7,  '2026-08-22',  67500, 'CORRETIVA',  'EM_ANDAMENTO'),
-(5, 10, '2026-03-03', 100000, 'PREVENTIVA', 'CONCLUIDA'),
-(6, 12, '2026-05-12',  80000, 'PREVENTIVA', 'CONCLUIDA'),
-(7, 14, '2026-09-10',  40500, 'PREDITIVA',  'CONCLUIDA');
+INSERT INTO manutencoes (id, id_veiculo, id_orcamento, data, km, tipo, status) VALUES
+(1, 1, 1,  '2025-11-10',  90000, 'PREVENTIVA', 'CONCLUIDA'),
+(2, 2, 4,  '2026-04-05',  35000, 'PREVENTIVA', 'CONCLUIDA'),
+(3, 3, 6,  '2026-02-10',  62000, 'CORRETIVA',  'CONCLUIDA'),
+(4, 3, 7,  '2026-08-22',  67500, 'CORRETIVA',  'EM_ANDAMENTO'),
+(5, 5, 10, '2026-03-03', 100000, 'PREVENTIVA', 'CONCLUIDA'),
+(6, 6, 12, '2026-05-12',  80000, 'PREVENTIVA', 'CONCLUIDA'),
+(7, 2, 14, '2026-09-10',  40500, 'PREDITIVA',  'CONCLUIDA');
 
 -- AJUSTE DAS SEQUENCES
 
