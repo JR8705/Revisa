@@ -8,7 +8,7 @@ cffi==2.1.1
 click==8.5.1
 dnspython==2.9.2
 email-validator==2.4.0
-fastapi==0.167.0
+fastapi==0.168.1
 h11==0.16.0
 httptools==0.9.0
 idna==3.22
@@ -22,12 +22,12 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 PyJWT==2.15.1
 python-dotenv==1.2.4
-PyYAML==6.0.4
+PyYAML==6.0.5
 SQLAlchemy==2.1.10
 starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
-uvicorn==0.56.0
+uvicorn==0.57.0
 watchfiles==1.3.0
 websockets==17.4
