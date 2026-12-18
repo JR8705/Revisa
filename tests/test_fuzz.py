@@ -36,7 +36,7 @@ def apagar_usuarios_novos(ultimo_id):
         usuarios = select(Usuario.id).where(Usuario.id > ultimo_id)
         veiculos = select(Veiculo.id).where(Veiculo.id_usuario.in_(usuarios))
         orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
-        s.execute(delete(Manutencao).where(Manutencao.id_orcamento.in_(orcamentos)))
+        s.execute(delete(Manutencao).where(Manutencao.id_veiculo.in_(veiculos)))
         s.execute(
             delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
         )

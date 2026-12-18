@@ -50,11 +50,14 @@ def test_manutencoes_do_veiculo_1(client, login_seed):
     assert r.json() == [
         {
             "id": 1,
+            "id_veiculo": 1,
             "id_orcamento": 1,
             "data": "2025-11-10",
             "km": 90000,
             "tipo": "PREVENTIVA",
             "status": "CONCLUIDA",
+            "descricao": None,
+            "categorias": [],
         }
     ]
 

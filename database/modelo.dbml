@@ -166,6 +166,7 @@ Table orcamentos {
     id_veiculo
     id_oficina
     (id_veiculo, data_emissao)
+    (id, id_veiculo) [unique, name: 'uq_orcamentos_id_id_veiculo']
   }
 
   Note: 'Valor total NÃO é guardado: é calculado pela soma dos itens'
@@ -196,14 +197,34 @@ Table itens_orcamento {
 
 Table manutencoes {
   id integer [pk, increment]
-  id_orcamento integer [not null, unique, ref: > orcamentos.id, note: 'unique = 1 orçamento gera no máximo 1 manutenção']
+  id_orcamento integer [unique, note: 'unique = 1 orçamento gera no máximo 1 manutenção']
   data date [not null]
   km integer [not null]
   tipo tipo_manutencao [not null]
   status status_manutencao [not null, default: 'CONCLUIDA']
   criado_em timestamptz [not null, default: `now()`]
+  id_veiculo integer [not null, ref: > veiculos.id]
+  descricao varchar(255) [note: 'Só na manutenção sem orçamento, e obrigatória nela']
+
+  indexes {
+    (id_veiculo, data) [name: 'ix_manutencoes_id_veiculo_data']
+  }
 
   checks {
     `km >= 0` [name: 'ck_manutencoes_km']
+    `(id_orcamento IS NULL) = (descricao IS NOT NULL)` [name: 'ck_manutencoes_descricao_sem_orcamento']
   }
+}
+
+Ref fk_manutencoes_orcamento_do_veiculo: manutencoes.(id_orcamento, id_veiculo) > orcamentos.(id, id_veiculo)
+
+Table manutencoes_categorias {
+  id_manutencao integer [not null, ref: > manutencoes.id]
+  id_categoria integer [not null, ref: > categorias_item.id]
+
+  indexes {
+    (id_manutencao, id_categoria) [pk]
+  }
+
+  Note: 'Categorias trocadas numa manutenção sem orçamento (troca recente). Apagada junto com a manutenção (ON DELETE CASCADE)'
 }
