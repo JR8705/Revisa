@@ -322,7 +322,7 @@ Aplicativos nativos não passam por CORS.
 
 ### App (Expo)
 
-O app fica em `app/` (TypeScript, Expo SDK 58, `expo-router`). Este primeiro passo tem cadastro, login, a tela inicial e o logout; as telas de veículos, orçamentos e manutenções vêm nos próximos PRs.
+O app fica em `app/` (TypeScript, Expo SDK 58, `expo-router`). Já tem cadastro, login e logout; a tela inicial com a lista de veículos (paginada, com "Carregar mais"); cadastrar, editar e apagar veículo (com confirmação); e a lista e o cadastro de oficinas. Orçamentos, manutenções e a conta vêm nos próximos PRs.
 
 ```bash
 # terminal 1: a API local, com CORS_ORIGENS=http://localhost:8081 no .env
@@ -334,7 +334,7 @@ npm ci --ignore-scripts         # instala o que está no package-lock.json, sem 
 cp .env.example .env            # EXPO_PUBLIC_API_URL=http://localhost:8000
 npm run web
 
-npm test                        # testes das telas e da sessão (jest)
+npm test                        # testes das telas e da sessão (jest); o CI roda com CI=true
 npm run lint && npm run tipos   # ESLint e checagem de tipos
 npm run auditoria               # npm audit: falha com qualquer vulnerabilidade fora da lista aceita
 ```
@@ -353,7 +353,16 @@ Sessão no app (`app/src/sessao/cliente.ts`), seguindo as regras de "Para o app"
 - **Envio duplo:** os formulários ignoram o segundo envio enquanto o primeiro não termina (Enter duas vezes não abre duas sessões).
 - **Nenhum token em log:** `console` proibido no código do app pelo ESLint.
 - **Tipos iguais aos da API:** os tipos da sessão (`app/src/api/tipos.ts`) são escritos à mão, porque o gerador `openapi-typescript` ainda não aceita o TypeScript 6 do SDK 58; o `tests/test_tipos_do_app.py` compara cada campo com o `/openapi.json` e cai se a API mudar.
-- **Texto da API vira texto:** as telas usam `Text` do React Native, sem `WebView` nem HTML, então texto vindo do banco não executa script.
+- **Texto da API vira texto:** as telas usam `Text` do React Native, sem `WebView` nem HTML, então texto vindo do banco não executa script (um teste mostra `<img onerror=...>` como texto).
+
+Telas de veículos e oficinas (`app/src/app/veiculos`, `app/src/app/oficinas`):
+
+- **Todas as telas com dados ficam dentro do guard da sessão** (`Stack.Protected` no `_layout.tsx`); sem sessão, qualquer endereço (`/veiculos/5`, `/oficinas/nova`) abre no login sem chamar a API. Tela nova precisa entrar no guard e na lista do teste `sem sessão, ... abre no login`.
+- **Id da URL validado antes de montar o caminho** (`lerId`): só inteiro positivo até 2147483647; `/veiculos/abc` ou `/veiculos/1%2Forcamentos` mostram "Veículo não encontrado." sem chamar a API. A posse continua garantida pela API (404 para veículo de outra pessoa).
+- **Paginação** com `limite=20` e `deslocamento`, parando quando vem menos que o limite; a lista recarrega do começo ao voltar para ela, e uma página antiga que chega depois de recarregar é descartada.
+- **Formulários** conferem em português, antes de enviar, as mesmas regras da API: obrigatórios, tamanhos, anos de 1886 a 2027 (modelo igual ou 1 maior que fabricação), quilometragem até 6.000.000, elétrico sem cilindrada e o padrão do telefone. Os limites ficam em `app/src/dados/limites.ts`, e o `test_tipos_do_app.py` cai se divergirem da API. A placa nunca volta da API: na edição o campo começa vazio e, em branco, não vai no corpo (mantém a atual).
+- **Salvar lento:** "Voltar" fica bloqueado enquanto envia, e o fim do envio só navega se a tela ainda estiver aberta.
+- **Apagar pede confirmação na própria tela** (o `Alert` com botões não funciona na web); o 409 de veículo com orçamento ou manutenção aparece como aviso.
 
 ### Migrações do banco (Alembic)
 
@@ -1221,8 +1230,8 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json`; toda rota documenta os seus 401, 404 e 409 |
 | `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões e a chave composta da manutenção) |
 | `test_cors_aplicativo.py` | o CORS por origem: a origem da lista manda `Authorization`, `PATCH` e `DELETE`, sem credenciais e com `Vary: Origin`; a origem da lista também lê as respostas de erro (401, 404); origens fora da lista (outra porta, `https`, `127.0.0.1`, subdomínio com o mesmo começo, `null`) recebem 400 no pedido de verificação e continuam no CORS público; lista vazia bloqueia todos; a variável recusa `*`, barra no fim, caminho, maiúsculas e outros esquemas; sem a variável, a lista fica vazia |
-| `test_tipos_do_app.py` | os tipos da sessão escritos à mão no app (`app/src/api/tipos.ts`) têm os mesmos campos e tipos do `/openapi.json` |
-| `app/testes/*.test.ts?(x)` (jest) | as telas, renderizadas com as rotas de verdade (`renderRouter`): login e cadastro levam à tela inicial, sair volta ao login, "Carregando..." enquanto restaura, erro ao abrir com "Tentar de novo"; e a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
+| `test_tipos_do_app.py` | os tipos escritos à mão no app (`app/src/api/tipos.ts`: sessão, veículo, oficina, combustível) têm os mesmos campos, opcionais e tipos do `/openapi.json`; os limites do formulário (`app/src/dados/limites.ts`) são os mesmos da API |
+| `app/testes/*.test.ts?(x)` (jest) | as telas, renderizadas com as rotas de verdade (`renderRouter`) e uma API falsa em memória: lista de veículos depois do login, paginação, cadastrar, editar (sem placa em branco), apagar com confirmação e o 409, id inválido na URL sem chamar a API, oficinas, todas as telas com dados levam ao login sem sessão; login e cadastro levam à tela inicial, sair volta ao login, "Carregando..." enquanto restaura, erro ao abrir com "Tentar de novo"; e a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
@@ -1438,7 +1447,10 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Versão web do app só em desenvolvimento | a lista `CORS_ORIGENS` de produção é vazia; um app publicado no navegador ainda não chama as rotas com token | depois do PR E do app |
 | Na web, recarregar a página pede a senha | o token de renovação fica só na memória do navegador (decisão do Wellington, 18/12/2026) | aceito |
 | Sair sem rede | o app mantém a sessão e pede para tentar de novo; não há "sair só deste aparelho" | quando o produto pedir |
-| Pedidos do app sem tempo limite | se a rede travar sem cair, a tela fica esperando (o `fetch` não tem `AbortController`) | próximos PRs do app |
+| Placa não aparece no app | a API nunca devolve a placa (dado pessoal, lista branca do `VeiculoResposta`); na edição o campo começa vazio e só troca a placa se preenchido; não há como apagar a placa pelo app | aceito; apagar quando o produto pedir |
+| Oficinas sem editar nem apagar | a API não tem essas rotas | quando a API ganhar as rotas |
+| Mensagens de validação da API em inglês | o formulário já confere as regras da API; se algo escapar, a mensagem do Pydantic aparece como veio | PR E do app |
+| Pedidos do app sem tempo limite | se a rede travar sem cair, a tela fica esperando (o `fetch` não tem `AbortController`); num formulário, o "Voltar" do app fica bloqueado até o pedido terminar (o voltar do navegador ou do celular continua funcionando) | próximos PRs do app |
 | API com erro contínuo ao abrir o app | com 5xx constante no `/usuarios/me`, o app mostra "Tentar de novo" e não oferece entrar com a senha (o que deixaria a sessão antiga aberta) | revisar com o app |
 | Vulnerabilidades aceitas no npm | 5 avisos moderados no `glob` e no `minimatch`, usados pelo `@expo/fingerprint` (build) e pelo jest; dependem de padrões de arquivo controlados por quem ataca, e aqui os padrões vêm da configuração do repositório. A "correção" do npm rebaixaria o Expo para o SDK 52. Lista em `app/scripts/auditoria.mjs` | rever a cada atualização do Expo |
 | Tipos do app escritos à mão | o `openapi-typescript` ainda não aceita o TypeScript 6; o `test_tipos_do_app.py` garante que os campos batem com a API | gerar quando o gerador aceitar o TypeScript 6 |
@@ -1568,7 +1580,9 @@ tests/
  └── dependabot.yml  atualizações semanais de dependências e actions
 
 app/                 app Expo (TypeScript)
- ├── src/app/         telas (expo-router): login, cadastro, início
+ ├── src/app/         telas (expo-router): login, cadastro, início (veículos), veículo, oficinas
+ ├── src/dados/       paginação, id da URL, envio único e lista paginada
+ ├── src/veiculos/    formulário de veículo (src/oficinas/: de oficina)
  ├── src/sessao/      cliente da API com a renovação em fila única, cofre do token e o contexto da sessão
  ├── src/api/         tipos da API e erros
  ├── testes/          testes do jest
@@ -1615,7 +1629,8 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Segurança do pipeline (pre-commit, gitleaks, pip-audit, fuzzing)
 - [x] Deploy (Render + Neon)
 - [x] App Expo: base, cadastro, login, logout e sessão (renovação em fila única), CORS por origem para o app web em desenvolvimento
-- [ ] App Expo: veículos e oficinas, orçamentos e alertas, manutenções, conta
+- [x] App Expo: veículos (lista paginada, cadastrar, editar, apagar) e oficinas (lista e cadastro)
+- [ ] App Expo: orçamentos e alertas, manutenções, conta
 - [ ] Versão web do app em produção
 
 ## Autor
