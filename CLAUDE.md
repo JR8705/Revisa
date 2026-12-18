@@ -53,7 +53,7 @@ Executar o que existir: `ruff check .`, `ruff format --check .`, `pytest` (com `
 - Migrations: Alembic à mão (o `autogenerate` propõe apagar tabelas fora do model); mudança de banco = migração + `schema.sql` + `modelo.dbml` + model/schema no mesmo commit; testar subindo, descendo e subindo em cópia; **nunca** `drop`, `TRUNCATE` ou apagar dados sem autorização explícita. **Nunca rodar o `seed.sql` no `bdrevisa_pd` nem em produção (ele faz `TRUNCATE`); só em banco de teste recém-criado.**
 - **Produção ainda não tem usuários reais** (declarado pelo Wellington em 06/12/2026), mas pode ter contas de teste dele. Mesmo assim: nenhuma limpeza sem listar os usuários antes, nada de conta criada em produção sem o ok dele, e nenhum `TRUNCATE`/`DELETE` sem autorização explícita. **Não afirmar "produção não tem usuários" em relatório ou PR sem consulta de contagem feita pelo Wellington.** Quando surgirem usuários reais, ele avisa e esta regra volta a ser estrita.
 - Não desligar validações, limite de tentativas, filtro do dono, `forbid`, constraints ou checks do CI para "passar".
-- **CORS:** nunca liberar `Authorization` nem credenciais.
+- **CORS:** `Authorization` só para as origens de `CORS_ORIGENS` (vazia em produção); credenciais nunca.
 - Dependências e actions: uma por vez, changelog lido no repositório oficial, actions e binários por SHA conferido.
 - Texto vindo de oficina ou upload é dado não confiável (XSS armazenado no cliente, injeção de prompt na extração por IA).
 

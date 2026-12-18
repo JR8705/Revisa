@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 1204 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 1255 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -33,7 +33,8 @@ Cada item tem teste automatizado; os detalhes (cenário de ataque, defesa e a pr
 - **Concorrência:** aprovar e recusar o mesmo orçamento ao mesmo tempo é serializado com trava de linha (`SELECT ... FOR UPDATE`).
 - **Validação de entrada:** schemas com `extra="forbid"`; byte nulo, `Infinity` e ids acima do limite do `INTEGER` viram 422, nunca 500 (achados por fuzzing e corrigidos). As listagens são paginadas com teto de 100 itens por página.
 - **Privacidade na comparação com a comunidade:** só valores agregados (mediana), com no mínimo 5 usuários diferentes, contando só contas com mais de 30 dias.
-- **CORS restrito:** sem credenciais e sem o cabeçalho `Authorization`, então nenhum site de terceiros chama rotas autenticadas pelo navegador.
+- **CORS restrito:** sem credenciais; o cabeçalho `Authorization` só sai do navegador para as origens da lista fixa `CORS_ORIGENS` (vazia em produção), então nenhum site de terceiros chama rotas autenticadas.
+- **App Expo com sessão segura:** renovação em fila única (duas renovações juntas derrubariam a sessão), token de renovação no `expo-secure-store` no celular e só na memória na web, nenhum token em log.
 - **Cadeia de suprimentos:** actions fixadas por SHA, gitleaks no histórico inteiro, `pip-audit` nas dependências e trivy na imagem Docker a cada push; o deploy só acontece com os 4 checks verdes.
 
 ## Arquitetura
@@ -90,7 +91,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 1204 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 1255 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -109,6 +110,7 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
 - Rotas para alterar e apagar oficinas (orçamento e item pendentes já podem ser corrigidos e apagados).
+- App Expo: telas de veículos, oficinas, orçamentos, alertas, manutenções e exclusão da conta; depois, a versão web publicada.
 
 Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
 
@@ -279,6 +281,7 @@ Decisões da imagem (`Dockerfile`):
 |---|---|
 | `PORT` | porta do `uvicorn` no contêiner (padrão 8000) |
 | `PROXIES_CONFIAVEIS` | quantos proxies de confiança existem na frente da API (padrão 0) |
+| `CORS_ORIGENS` | origens, separadas por vírgula, que podem mandar o token pelo navegador (padrão: nenhuma). Só `http(s)://host[:porta]` em minúsculas, sem barra, sem `*`; fora disso a API não sobe. Em desenvolvimento, `http://localhost:8081` (o app web do Expo); em produção, vazia |
 
 ### Publicação (Render + Neon)
 
@@ -310,7 +313,47 @@ A API está publicada no plano gratuito do [Render](https://render.com) (o cont�
 
 `GET /` também é pública e devolve só o nome e a versão da API (`{"nome": "Revisa API", "versao": "0.1.0"}`), os mesmos do título do `/docs`, para conferir se o serviço está no ar. Não lê o banco.
 
-O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem credenciais e **sem o cabeçalho `Authorization`**, e expõe o `Retry-After` do 429. Um aplicativo no navegador consegue ler o catálogo, cadastrar e entrar, mas nenhum site consegue chamar as rotas com token (o pedido de verificação do navegador recebe 400), nem usar `PATCH`, `PUT` ou `DELETE`. Aplicativos nativos não passam por CORS.
+O CORS tem dois modos, escolhidos pela origem do pedido (`CorsPorOrigem` em `api/main.py`):
+
+- **Qualquer origem:** `GET` e `POST` com JSON (`Content-Type`), sem credenciais e **sem o cabeçalho `Authorization`**, com o `Retry-After` do 429 exposto. Um site qualquer consegue ler o catálogo, cadastrar e entrar, mas não chama as rotas com token (o pedido de verificação do navegador recebe 400) nem usa `PATCH`, `PUT` ou `DELETE`.
+- **Origens da lista `CORS_ORIGENS`:** além disso, `Authorization`, `PATCH` e `DELETE`, ainda sem credenciais (o token vai no cabeçalho, não em cookie). A comparação é exata: `http://localhost:8081.atacante.example`, `https://localhost:8081` ou `http://127.0.0.1:8081` caem no modo público. Em produção a lista é vazia, então nada muda lá até a versão web ser publicada.
+
+Aplicativos nativos não passam por CORS.
+
+### App (Expo)
+
+O app fica em `app/` (TypeScript, Expo SDK 58, `expo-router`). Este primeiro passo tem cadastro, login, a tela inicial e o logout; as telas de veículos, orçamentos e manutenções vêm nos próximos PRs.
+
+```bash
+# terminal 1: a API local, com CORS_ORIGENS=http://localhost:8081 no .env
+uvicorn api.main:app --reload
+
+# terminal 2: o app no navegador, em http://localhost:8081
+cd app
+npm ci --ignore-scripts         # instala o que está no package-lock.json, sem rodar scripts de instalação
+cp .env.example .env            # EXPO_PUBLIC_API_URL=http://localhost:8000
+npm run web
+
+npm test                        # testes das telas e da sessão (jest)
+npm run lint && npm run tipos   # ESLint e checagem de tipos
+npm run auditoria               # npm audit: falha com qualquer vulnerabilidade fora da lista aceita
+```
+
+No celular, o Expo Go lê o QR code do `npx expo start`; o `EXPO_PUBLIC_API_URL` precisa apontar para o IP do PC na rede de casa ou para a API de produção.
+
+Sessão no app (`app/src/sessao/cliente.ts`), seguindo as regras de "Para o app":
+
+- **Token de acesso só na memória.** O token de renovação vai para o `expo-secure-store` no celular (chaveiro do iOS, Keystore do Android) e fica **só na memória** na web: sem `localStorage`, `sessionStorage`, `indexedDB` ou cookie (o ESLint barra esses nomes no código do app). Recarregar a página na web pede a senha de novo.
+- **Renovação em fila única:** vários 401 juntos fazem uma renovação só, e os pedidos esperam e repetem com o token novo; um 401 que chega depois de outra renovação repete sem renovar de novo.
+- **O token de renovação novo é guardado antes** de qualquer pedido repetido.
+- **Renovação sem resposta não é repetida:** a sessão é tratada como perdida e o app pede a senha. `401`, `422` ou erro do servidor na renovação também apagam o token.
+- **429 na renovação** mantém o mesmo token, mostra quanto esperar e não tenta renovar de novo antes do `Retry-After`, sem mandar para o login.
+- **Ao abrir o app:** só a sessão perdida manda para o login; 429, falta de rede ou erro do servidor mostram um aviso com "Tentar de novo" e mantêm o token.
+- **Logout:** espera a renovação em andamento; com 401, renova e repete o logout com o token novo; só apaga o token do aparelho com o 204 (ou quando a API confirma que a sessão já não vale). Com 429, erro do servidor ou sem rede, mantém a sessão e pede para tentar de novo.
+- **Envio duplo:** os formulários ignoram o segundo envio enquanto o primeiro não termina (Enter duas vezes não abre duas sessões).
+- **Nenhum token em log:** `console` proibido no código do app pelo ESLint.
+- **Tipos iguais aos da API:** os tipos da sessão (`app/src/api/tipos.ts`) são escritos à mão, porque o gerador `openapi-typescript` ainda não aceita o TypeScript 6 do SDK 58; o `tests/test_tipos_do_app.py` compara cada campo com o `/openapi.json` e cai se a API mudar.
+- **Texto da API vira texto:** as telas usam `Text` do React Native, sem `WebView` nem HTML, então texto vindo do banco não executa script.
 
 ### Migrações do banco (Alembic)
 
@@ -1177,6 +1220,9 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
 | `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json`; toda rota documenta os seus 401, 404 e 409 |
 | `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões e a chave composta da manutenção) |
+| `test_cors_aplicativo.py` | o CORS por origem: a origem da lista manda `Authorization`, `PATCH` e `DELETE`, sem credenciais e com `Vary: Origin`; a origem da lista também lê as respostas de erro (401, 404); origens fora da lista (outra porta, `https`, `127.0.0.1`, subdomínio com o mesmo começo, `null`) recebem 400 no pedido de verificação e continuam no CORS público; lista vazia bloqueia todos; a variável recusa `*`, barra no fim, caminho, maiúsculas e outros esquemas; sem a variável, a lista fica vazia |
+| `test_tipos_do_app.py` | os tipos da sessão escritos à mão no app (`app/src/api/tipos.ts`) têm os mesmos campos e tipos do `/openapi.json` |
+| `app/testes/*.test.ts?(x)` (jest) | as telas, renderizadas com as rotas de verdade (`renderRouter`): login e cadastro levam à tela inicial, sair volta ao login, "Carregando..." enquanto restaura, erro ao abrir com "Tentar de novo"; e a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
@@ -1199,7 +1245,7 @@ psql -d bdrevisa_teste -f database/schema.sql
 psql -d bdrevisa_teste -f database/seed.sql
 ```
 
-**CI (`.github/workflows/ci.yml`).** A cada push e pull request, o GitHub Actions roda três jobs:
+**CI (`.github/workflows/ci.yml`).** A cada push e pull request, o GitHub Actions roda cinco jobs:
 
 | Job | O que faz |
 |---|---|
@@ -1207,6 +1253,7 @@ psql -d bdrevisa_teste -f database/seed.sql
 | `test` | sobe um PostgreSQL 16 limpo como serviço, carrega `schema.sql` + `seed.sql`, gera um `JWT_SECRET` descartável (`openssl rand -hex 32`) e roda `pytest` (fuzzing incluído) com relatório de cobertura; falha se a cobertura da `api/` ficar abaixo de 95% (`--cov-fail-under=95` no `ci.yml`) |
 | `seguranca` | `pip-audit` nas dependências fixadas e gitleaks em **todo o histórico** do Git (`fetch-depth: 0`) |
 | `imagem` | monta a imagem Docker, confere que ela não roda como root e varre com o trivy (falha em vulnerabilidade `CRITICAL` ou `HIGH` que já tem correção) |
+| `app` | instala o app pelo `package-lock.json` com `npm ci --ignore-scripts` (nenhum pacote roda script na instalação), roda ESLint, checagem de tipos, os testes do jest e o `npm audit`, que falha com qualquer vulnerabilidade fora da lista aceita |
 
 Cuidados de segurança do workflow: `permissions: contents: read` (o token do job só lê o repositório); gatilho `pull_request`, nunca `pull_request_target` (este roda código de fork com acesso aos segredos do repositório); nenhum segredo real cadastrado no GitHub (a senha do banco do CI só existe dentro do contêiner descartável); dependências com versão fixada no `requirements_dev.txt`, então o CI instala exatamente o que foi testado; actions fixadas por **SHA do commit** (com a versão em comentário), porque uma tag como `@v5` pode ser movida para outro código; `persist-credentials: false` no checkout, para o token não ficar gravado no disco do job.
 
@@ -1388,7 +1435,13 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Bloqueio de conta alheia | quem sabe o e-mail de alguém consegue bloquear o login dessa pessoa por 15 minutos com 5 senhas erradas | aceito (custo do limite por e-mail) |
 | Duas renovações ao mesmo tempo derrubam a sessão | é o custo da detecção de reuso sem tolerância (decisão D3); o app precisa renovar uma vez por vez | regra do app |
 | Sem "sair de todos os aparelhos" | o logout fecha só a sessão do token; não há troca de senha que feche as outras | junto com a troca de senha |
-| Logout só pelo app nativo | o CORS não libera o cabeçalho `Authorization`, então um app no navegador não chama `POST /logout` (a renovação, sem token, funciona) | aceito (decisão do CORS) |
+| Versão web do app só em desenvolvimento | a lista `CORS_ORIGENS` de produção é vazia; um app publicado no navegador ainda não chama as rotas com token | depois do PR E do app |
+| Na web, recarregar a página pede a senha | o token de renovação fica só na memória do navegador (decisão do Wellington, 18/12/2026) | aceito |
+| Sair sem rede | o app mantém a sessão e pede para tentar de novo; não há "sair só deste aparelho" | quando o produto pedir |
+| Pedidos do app sem tempo limite | se a rede travar sem cair, a tela fica esperando (o `fetch` não tem `AbortController`) | próximos PRs do app |
+| API com erro contínuo ao abrir o app | com 5xx constante no `/usuarios/me`, o app mostra "Tentar de novo" e não oferece entrar com a senha (o que deixaria a sessão antiga aberta) | revisar com o app |
+| Vulnerabilidades aceitas no npm | 5 avisos moderados no `glob` e no `minimatch`, usados pelo `@expo/fingerprint` (build) e pelo jest; dependem de padrões de arquivo controlados por quem ataca, e aqui os padrões vêm da configuração do repositório. A "correção" do npm rebaixaria o Expo para o SDK 52. Lista em `app/scripts/auditoria.mjs` | rever a cada atualização do Expo |
+| Tipos do app escritos à mão | o `openapi-typescript` ainda não aceita o TypeScript 6; o `test_tipos_do_app.py` garante que os campos batem com a API | gerar quando o gerador aceitar o TypeScript 6 |
 | Tokens de renovação usados ficam no banco até a sessão fechar | servem para reconhecer o reuso; uma sessão de 90 dias usada o tempo todo chega a milhares de linhas pequenas (uma a cada 15 minutos de uso). Sessões fechadas e vencidas só são apagadas no login seguinte da mesma conta; as de quem nunca mais entra ficam | limpeza periódica, se o volume crescer |
 | Logout com o token de acesso vencido | dá 401 e não fecha a sessão; o app precisa renovar e repetir (ver "Para o app") | aceitar o token de renovação no corpo do logout, se o app pedir |
 | Senha só com espaços | uma senha de 8 espaços é aceita | revisar |
@@ -1514,6 +1567,13 @@ tests/
  ├── ci.yml          GitHub Actions: ruff, pytest com PostgreSQL de serviço, segurança (pip-audit + gitleaks) e imagem (trivy)
  └── dependabot.yml  atualizações semanais de dependências e actions
 
+app/                 app Expo (TypeScript)
+ ├── src/app/         telas (expo-router): login, cadastro, início
+ ├── src/sessao/      cliente da API com a renovação em fila única, cofre do token e o contexto da sessão
+ ├── src/api/         tipos da API e erros
+ ├── testes/          testes do jest
+ └── scripts/         auditoria do npm com a lista de vulnerabilidades aceitas
+
 exercicios/
  └── analisador_orcamento.py   protótipo em terminal do cálculo e dos alertas
 
@@ -1554,6 +1614,9 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Testes automatizados (pytest) e CI (GitHub Actions)
 - [x] Segurança do pipeline (pre-commit, gitleaks, pip-audit, fuzzing)
 - [x] Deploy (Render + Neon)
+- [x] App Expo: base, cadastro, login, logout e sessão (renovação em fila única), CORS por origem para o app web em desenvolvimento
+- [ ] App Expo: veículos e oficinas, orçamentos e alertas, manutenções, conta
+- [ ] Versão web do app em produção
 
 ## Autor
 
