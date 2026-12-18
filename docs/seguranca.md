@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (1108 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (1204 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -52,6 +52,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Consulta interna pelo objeto validado (IDOR lateral) | teste do vazamento; a mutação derruba 17 testes |
 | Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
 | Corrigir e apagar orçamento e item pendentes: item filtrado pelo orçamento validado, oficina com dono, só `PENDENTE`, trava da linha | 21 mutações medidas; as 21 derrubam testes (ver "Corrigir e apagar orçamento e item pendentes") |
+| Manutenção sem orçamento: dono no `WHERE`, troca recente pelo veículo validado, chave composta no banco, trava do veículo | 21 mutações medidas (17 no código, 4 no banco); as 21 derrubam testes (ver "Manutenção sem orçamento") |
 | Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Exclusão da conta: senha, limite por conta antes do argon2, travas em ordem fixa, dono no `WHERE` de cada `DELETE` | 22 mutações medidas; as 22 derrubam testes (ver "Exclusão da conta") |
@@ -356,6 +357,48 @@ Na primeira rodada, duas mutações passaram: o desempate (nenhum teste tinha no
 Na primeira rodada, três mutações (as dos erros do banco e a do `DELETE` sem apagar os itens) deixaram lixo no banco de teste: a exceção escapava da rota antes de o teste desfazer a troca do `commit`, e a limpeza da `fabrica` rodava com o `commit` ainda trocado. O teste passou a usar `monkeypatch.context()`, que desfaz a troca mesmo com exceção; o lixo (6 usuários de teste e os dados deles) foi apagado, e as três foram medidas de novo, sem sobra.
 
 **Revisão independente.** Uma revisão com contexto limpo (técnica e funcional), sem Crítico nem Alto. O único achado (Baixo): num orçamento sem itens, `{"id_oficina": <de outro usuário>, "status": "APROVADO"}` dava 422 em vez de 409, fora da ordem do projeto, e os campos eram aplicados antes da consulta do item, fora do `try` do `commit`. A checagem do item passou para antes de aplicar qualquer campo, com teste novo para esse caso; a mutação "corrigir e aprovar sem exigir item" e a da oficina sem o dono foram medidas de novo (4 e 1).
+
+### Manutenção sem orçamento
+
+**Cenário.** A Fase 5 deixa o dono lançar uma manutenção sem orçamento (data, km, tipo, descrição e categorias trocadas) e apagar manutenções dos dois tipos. A manutenção sem orçamento entra no alerta `TROCA_RECENTE`, que até então só lia orçamentos aprovados. O atacante tentaria:
+
+1. **Lançar no veículo de outra pessoa** pelo id da URL, para sujar o histórico dela e os alertas dela.
+2. **Apagar a manutenção alheia** trocando os ids da URL, inclusive com o id da manutenção de outra pessoa na URL do próprio veículo.
+3. **Ler o histórico alheio pelo alerta:** se a consulta nova da troca recente não filtrar pelo veículo, a manutenção de outra pessoa aparece como "trocado há X km" no orçamento do atacante.
+4. **Ligar uma manutenção ao orçamento de outro veículo**, para que o histórico de um carro conte no outro.
+5. **Corpo adulterado:** `valor`, `id_oficina`, `id_orcamento` ou `status` no corpo, categoria inexistente ou repetida, lista gigante, data futura, `Infinity`, byte nulo.
+6. **Corrida com a exclusão:** lançar no mesmo instante em que o veículo ou a conta é apagada, para deixar uma manutenção órfã ou derrubar a exclusão.
+
+**O que foi feito.** Migração `c41f8a2d6e09` e as rotas `POST /veiculos/{id}/manutencoes` e `DELETE /veiculos/{id}/manutencoes/{id_manutencao}`. A migração foi ensaiada numa cópia do banco de teste: as 7 manutenções existentes receberam o veículo do orçamento delas, a volta **recusou** descer enquanto havia uma manutenção sem orçamento (sem apagar nada) e, sem ela, voltou a um esquema idêntico ao de antes; o esquema migrado é idêntico ao de um banco novo criado pelo `schema.sql`. `test_manutencao_avulsa.py` confere o banco depois de cada resposta, com dono × intruso.
+
+**Defesa.**
+
+- **Dono no `WHERE`:** o `POST` busca o veículo com o dono (404 igual ao de inexistente); o `DELETE` busca a manutenção pelo id, pelo veículo da URL e pelo dono do veículo numa consulta só (404 `Manutenção não encontrada.` igual para alheia, de outro veículo, inexistente ou já apagada) e apaga pelo id já validado.
+- **Troca recente filtrada pelo veículo do orçamento já validado** (`orcamento.id_veiculo`) e pela data (só o que veio antes do orçamento).
+- **Chave estrangeira composta** (`id_orcamento`, `id_veiculo`) → `orcamentos (id, id_veiculo)`: o banco recusa a manutenção ligada ao orçamento de outro veículo, mesmo gravada por fora da API. O `CHECK` da descrição e a chave do veículo completam o banco.
+- **Schema com `extra="forbid"`**, de 1 a 20 categorias sem repetição, ids dentro do `INTEGER`, descrição com o tipo `Texto`; categoria inexistente dá 422 antes de tocar no banco.
+- **Trava do veículo ao lançar** (`FOR KEY SHARE`): o lançamento no meio da exclusão espera e recebe 404. A exclusão de conta apaga as manutenções pelo veículo (as duas espécies), e as categorias saem pela cascata.
+- **Erro do banco não vira 500:** `rollback`, log sem dados do usuário e 422.
+- **Ordem das travas no registro da manutenção de orçamento:** a chave nova `manutencoes.id_veiculo` faz o `INSERT` pedir a trava do veículo. A revisão independente apontou que `POST .../orcamentos/{id}/manutencao` travava o orçamento e só depois, no `INSERT`, o veículo, na ordem inversa da exclusão de conta (veículos → orçamentos): as duas se travavam mutuamente (deadlock) e uma recebia 500. O teste `test_registro_trava_o_veiculo_antes_do_orcamento` reproduziu o deadlock (`OperationalError`) antes da correção. Agora a rota trava primeiro o veículo com o dono (`FOR KEY SHARE`) e só depois o orçamento, pelo veículo já validado; quem chega no meio da exclusão espera e recebe 404.
+
+**Garantia.** Mutações medidas em 18/12/2026, uma por vez, rodando `test_manutencao_avulsa.py`, `test_manutencoes.py`, `test_exclusao_conta.py` e `test_alertas_api.py` (269 testes; 270 na mutação da ordem das travas, medida depois da revisão): 21 mutações (17 no código e 4 no banco), as 21 derrubam testes.
+
+| Mutação | Testes que caem |
+|---|---|
+| `POST`: veículo sem o dono no `WHERE` / sem a trava do veículo | 1 / 1 (a corrida recebe 422 em vez de 404) |
+| `POST`: sem conferir as categorias antes de gravar | 2 (o banco recusa, mas o erro passa a chegar ao banco e ao log) |
+| `POST`: erro do banco sem tratamento | 1 |
+| Registro da manutenção de orçamento sem travar o veículo antes do orçamento | 1 (deadlock com a exclusão, `OperationalError`) |
+| `DELETE`: sem o dono no `WHERE` / sem o veículo da URL no `WHERE` | 1 / 1 |
+| Troca recente: sem as manutenções sem orçamento / sem o filtro do veículo / sem o filtro da data | 3 / 2 / 1 |
+| Exclusão de conta apagando manutenções só pelo orçamento | 3 |
+| Lista só com manutenções de orçamento | 1 |
+| Schema: categoria repetida / mais de 20 / lista vazia / sem `extra="forbid"` / data futura | 1 / 1 / 1 / 5 / 1 |
+| Banco sem a chave composta (orçamento de outro veículo) / sem o `CHECK` da descrição | 1 / 2 |
+| Banco sem a chave do veículo | 3 (o `DELETE /veiculos` passa e deixa a manutenção órfã) |
+| Banco sem a cascata das categorias | 9 (apagar manutenção com categorias vira erro) |
+
+As duas últimas mutações de banco deixaram lixo no banco de teste, que é o estrago que essas restrições impedem: uma manutenção órfã (o veículo foi apagado sem a chave) e, sem a cascata, dados que a limpeza da `fabrica` não conseguiu apagar. O banco de teste foi limpo (só usuários `pytest_…@teste.com` e os dados deles) e voltou às contagens do seed; a mutação da chave do veículo foi medida de novo, com a órfã apagada antes de recriar a chave.
 
 ### O que não é IDOR
 
@@ -842,7 +885,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 1108 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 1204 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -853,6 +896,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Oficinas privadas e listagens | `test_oficinas.py`, `test_orcamentos.py`, `test_veiculos.py`, `test_auth.py`, `test_seed.py` |
 | Paginação das listagens | `test_paginacao.py` |
 | Corrigir e apagar orçamento e item pendentes | `test_orcamento_edicao.py`, `test_aprovacao.py` |
+| Manutenção sem orçamento | `test_manutencao_avulsa.py`, `test_exclusao_conta.py`, `test_migracoes.py` |
 | Histórico de manutenções (posse, uma por orçamento, rajada) | `test_manutencoes.py`, `test_seed.py` |
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |
