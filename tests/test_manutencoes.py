@@ -2,7 +2,7 @@ import threading
 from datetime import date, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from apoio import (
     TOKENS_FORJADOS,
     apagar_usuario,
     cabecalho,
+    esperar_bloqueio,
     status_no_banco,
     tokens_forjados,
 )
@@ -23,7 +24,17 @@ HOJE = date.today()
 EMISSAO = HOJE - timedelta(days=10)
 KM_ORCAMENTO = 31000
 CORPO = {"data": HOJE.isoformat(), "km": 31500, "tipo": "PREVENTIVA"}
-CAMPOS_RESPOSTA = {"id", "id_orcamento", "data", "km", "tipo", "status"}
+CAMPOS_RESPOSTA = {
+    "id",
+    "id_veiculo",
+    "id_orcamento",
+    "data",
+    "km",
+    "tipo",
+    "status",
+    "descricao",
+    "categorias",
+}
 MSG_NAO_APROVADO = "Só orçamento aprovado gera manutenção."
 MSG_REPETIDA = "Este orçamento já tem manutenção registrada."
 
@@ -371,6 +382,46 @@ class TestListar:
 
 
 @pytest.mark.lento
+def test_registro_trava_o_veiculo_antes_do_orcamento(client, cenario, registrar):
+    c = cenario
+    resultado = {}
+
+    def disparar():
+        try:
+            resultado["status"] = registrar().status_code
+        except Exception as erro:  # noqa: BLE001
+            resultado["erro"] = type(erro).__name__
+
+    with engine.connect() as conexao:
+        conexao.execute(
+            text("SELECT id FROM veiculos WHERE id = :id FOR UPDATE"),
+            {"id": c["veic_dono"]},
+        )
+        fio = threading.Thread(target=disparar)
+        fio.start()
+        assert esperar_bloqueio()
+        conexao.execute(text("SET LOCAL lock_timeout = '5s'"))
+        conexao.execute(
+            text("SELECT id FROM orcamentos WHERE id = :id FOR UPDATE"),
+            {"id": c["alvo"]},
+        )
+        for comando in (
+            "DELETE FROM manutencoes WHERE id_veiculo = :veiculo",
+            "DELETE FROM itens_orcamento WHERE id_orcamento = :orcamento",
+            "DELETE FROM orcamentos WHERE id = :orcamento",
+            "DELETE FROM veiculos WHERE id = :veiculo",
+        ):
+            conexao.execute(
+                text(comando), {"veiculo": c["veic_dono"], "orcamento": c["alvo"]}
+            )
+        conexao.commit()
+    fio.join(timeout=30)
+
+    assert resultado == {"status": 404}
+    assert manutencoes_no_banco(c["alvo"]) == []
+
+
+@pytest.mark.lento
 def test_rajada_registra_uma_vez(client, fabrica, cenario, registrar):
     c = cenario
     rodadas = 10
@@ -397,6 +448,7 @@ def test_banco_recusa_km_negativo(cenario):
     with Session(engine) as s:
         s.add(
             Manutencao(
+                id_veiculo=cenario["veic_dono"],
                 id_orcamento=cenario["alvo"],
                 data=HOJE,
                 km=-1,

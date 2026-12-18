@@ -155,7 +155,11 @@ class Manutencao(Base):
     __tablename__ = "manutencoes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    id_orcamento: Mapped[int] = mapped_column(ForeignKey("orcamentos.id"), unique=True)
+    id_veiculo: Mapped[int] = mapped_column(ForeignKey("veiculos.id"))
+    id_orcamento: Mapped[int | None] = mapped_column(
+        ForeignKey("orcamentos.id"), unique=True
+    )
+    descricao: Mapped[str | None] = mapped_column(String(255))
     data: Mapped[date] = mapped_column(Date)
     km: Mapped[int] = mapped_column(Integer)
     tipo: Mapped[TipoManutencaoEnum] = mapped_column(
@@ -168,6 +172,17 @@ class Manutencao(Base):
     )
     criado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ManutencaoCategoria(Base):
+    __tablename__ = "manutencoes_categorias"
+
+    id_manutencao: Mapped[int] = mapped_column(
+        ForeignKey("manutencoes.id", ondelete="CASCADE"), primary_key=True
+    )
+    id_categoria: Mapped[int] = mapped_column(
+        ForeignKey("categorias_item.id"), primary_key=True
     )
 
 

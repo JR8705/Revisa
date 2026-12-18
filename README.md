@@ -3,7 +3,7 @@
 [![CI](https://github.com/JR8705/Revisa/actions/workflows/ci.yml/badge.svg)](https://github.com/JR8705/Revisa/actions/workflows/ci.yml)
 ![Cobertura](https://img.shields.io/badge/cobertura-%E2%89%A5%2095%25-brightgreen)
 
-> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 1108 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
+> **English summary:** Revisa is a REST API (Python 3.14, FastAPI, SQLAlchemy 2, PostgreSQL 16) that records vehicle maintenance and flags suspicious items in auto repair quotes: inflated labor, duplicated items, zero-value items, prices above a reference range and parts replaced too recently. It was built with a security-first mindset: Argon2 password hashing, JWT auth, per-owner data isolation tested against IDOR, race-condition-safe rate limiting and row locks, fuzzing with Schemathesis, and a CI pipeline (lint, 1204 tests against a real PostgreSQL with at least 95% coverage, secret scanning, dependency and container image scanning) that gates every deploy to Render + Neon. Quote items are entered by hand today; AI extraction from a photo or PDF of the quote is planned.
 
 Aplicativo para registrar manutenções de veículos e **analisar orçamentos de oficina**. Quem não entende de mecânica recebe um orçamento e não sabe se está caro; o Revisa compara cada item com faixas de preço, com o que outros usuários pagaram no mesmo carro e com o histórico do veículo, e sinaliza cobranças suspeitas antes de o serviço ser aprovado. Hoje os itens do orçamento são lançados à mão; a extração automática por IA, a partir de foto ou PDF, é **planejada**.
 
@@ -90,7 +90,7 @@ Para gerar o `JWT_SECRET`: `python -c "import secrets; print(secrets.token_hex(3
 pip install -r requirements_dev.txt
 createdb bdrevisa_teste
 psql -d bdrevisa_teste -f database/schema.sql -f database/seed.sql
-pytest --cov                    # 1108 testes; pytest -m "not lento" pula os mais demorados
+pytest --cov                    # 1204 testes; pytest -m "not lento" pula os mais demorados
 ```
 
 Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Documentação técnica](#documentação-técnica).
@@ -154,13 +154,15 @@ O diagrama do banco está em [`database/modelo.dbml`](database/modelo.dbml), esc
 | `itens_orcamento` | Cada linha do orçamento (peça ou mão de obra) |
 | `categorias_item` | Catálogo que padroniza os itens e guarda os intervalos de troca |
 | `precos_referencia` | Faixa de preço (mínimo e máximo) esperada por categoria |
-| `manutencoes` | Serviço realizado a partir de um orçamento aprovado |
+| `manutencoes` | Serviço realizado: a partir de um orçamento aprovado ou lançado sem orçamento |
+| `manutencoes_categorias` | Categorias trocadas numa manutenção sem orçamento (alimentam a troca recente) |
 
 ### Decisões de modelagem
 
 - **Itens categorizados:** oficinas escrevem o mesmo item de formas diferentes. A tabela `categorias_item` padroniza os itens e permite comparar preços e detectar trocas recentes.
 - **Total não armazenado:** o valor do orçamento é calculado pela soma dos itens, o que evita divergência entre o total e os itens.
 - **Uma manutenção por orçamento:** a chave estrangeira `manutencoes.id_orcamento` é única.
+- **Manutenção sem orçamento:** `id_orcamento` aceita vazio e `manutencoes.id_veiculo` é obrigatório. Uma chave estrangeira composta (`id_orcamento`, `id_veiculo`) → `orcamentos (id, id_veiculo)` garante que, quando há orçamento, ele é do mesmo veículo. O `CHECK` `ck_manutencoes_descricao_sem_orcamento` exige descrição na manutenção sem orçamento e proíbe na de orçamento, cujas peças estão nos itens.
 - **Oficina privada:** cada oficina tem dono (`oficinas.id_usuario`), e o orçamento só aceita oficina do próprio usuário. A coluna aceita vazio só por causa das oficinas antigas, de antes da mudança: sem dono, elas ficam fora da lista e de orçamentos novos.
 - **Quilometragem no orçamento e na manutenção:** registra o km no momento do serviço, base dos alertas de troca recente.
 - **Preço de referência em faixa:** `precos_referencia` guarda mínimo e máximo, com a origem do dado (manual, histórico ou externo).
@@ -315,7 +317,7 @@ O CORS libera qualquer origem para `GET` e `POST` com JSON (`Content-Type`), sem
 As mudanças na estrutura do banco passam a ser feitas por migrações do Alembic, guardadas em `alembic/versions/` e aplicadas em ordem. O banco é criado pelo `schema.sql` e pelo `seed.sql`; a primeira migração (`162a0455a943`, "base: banco existente") está vazia e representa esse ponto de partida. O `schema.sql` já cria a tabela `alembic_version` com a última migração: um banco recém-criado por ele está na estrutura final e o `alembic upgrade head` não executa nada. Antes disso, o banco nascia sem a versão e o `upgrade` tentava refazer as migrações (o `docker compose up` com banco novo não subia a API). Um banco criado por um `schema.sql` mais antigo, sem a tabela, precisa registrar uma vez a versão **em que foi criado**, e não a `head`: o último `schema.sql` sem a tabela corresponde à `8328f58c2cce`. Registrar `head` num banco antigo pularia, sem aviso, as migrações que vieram depois.
 
 ```bash
-alembic current                 # mostra a versão atual: b7e3c1d9a5f2 (head)
+alembic current                 # mostra a versão atual: c41f8a2d6e09 (head)
 alembic upgrade head            # banco existente: aplica as migrações que faltam
 alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alembic_version; depois, upgrade head
 ```
@@ -329,6 +331,7 @@ alembic stamp 8328f58c2cce      # só banco criado por um schema.sql sem a alemb
 | `8cc678661fb5` | Cria `oficinas.id_usuario` (aceita vazio), com a chave estrangeira `fk_oficinas_id_usuario` para `usuarios` e o índice `ix_oficinas_id_usuario`. Não apaga nem altera linhas: as oficinas que já existiam ficam sem dono. O `downgrade` remove a coluna, o que perde o dono das oficinas criadas depois (as linhas continuam) |
 | `434945a6f06e` | Cria `sessoes` e `tokens_renovacao`, com `ON DELETE CASCADE` nas duas chaves estrangeiras e nomes explícitos para as restrições e os índices. O `downgrade` apaga as duas tabelas: todo mundo precisa entrar de novo |
 | `b7e3c1d9a5f2` | Apaga a tabela `alertas`, que não era usada (os alertas são calculados a cada consulta), e os tipos `tipo_alerta` e `severidade_alerta`. As linhas que houvesse nela se perdem (em produção eram 0, contadas no Neon em 17/12/2026). O `downgrade` recria a tabela vazia, com os mesmos nomes de restrições e índice |
+| `c41f8a2d6e09` | Manutenção sem orçamento: cria `manutencoes.id_veiculo` (preenchido nas manutenções existentes a partir do orçamento delas) e `manutencoes.descricao`, deixa `id_orcamento` aceitar vazio, troca a chave estrangeira do orçamento pela composta com o veículo (com a restrição única `uq_orcamentos_id_id_veiculo` em `orcamentos`), cria o `CHECK` da descrição, o índice `ix_manutencoes_id_veiculo_data` e a tabela `manutencoes_categorias` (com `ON DELETE CASCADE` para a manutenção). O `downgrade` **recusa** descer se houver manutenção sem orçamento, em vez de apagar dados; sem elas, volta ao esquema anterior, com os mesmos nomes |
 
 O `schema.sql` é mantido igual ao resultado das migrações: toda migração nova troca também a versão gravada no fim dele, e o `tests/test_migracoes.py` falha se ela for diferente da última migração. Um banco criado do zero já fica na versão mais recente, enquanto um banco existente recebe `upgrade head`. Toda migração é testada antes em uma cópia do banco (`CREATE DATABASE bdrevisa_teste TEMPLATE bdrevisa_pd`), subindo, descendo e subindo de novo.
 
@@ -365,7 +368,9 @@ Com o servidor rodando, a documentação interativa da API fica em `http://127.0
 | `DELETE /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/itens/{item_id}` | **token** | Apaga um item de orçamento `PENDENTE` (204); 409 se o orçamento já tiver sido decidido |
 | `GET /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/alertas` | **token** | Lista os alertas do orçamento, calculados na hora (200; lista vazia se não houver) |
 | `POST /veiculos/{veiculo_id}/orcamentos/{orcamento_id}/manutencao` | **token** | Registra a manutenção feita a partir de um orçamento `APROVADO` (201); 409 se o orçamento não estiver aprovado ou já tiver manutenção |
-| `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo, da mais recente para a mais antiga, paginada (200; lista vazia se não houver) |
+| `POST /veiculos/{veiculo_id}/manutencoes` | **token** | Lança uma manutenção sem orçamento (serviço feito antes de usar o app): data, km, tipo, descrição e de 1 a 20 categorias trocadas (201) |
+| `DELETE /veiculos/{veiculo_id}/manutencoes/{manutencao_id}` | **token** | Apaga uma manutenção, com ou sem orçamento (204); para corrigir, apague e lance de novo |
+| `GET /veiculos/{veiculo_id}/manutencoes` | **token** | Lista o histórico de manutenções do veículo (com e sem orçamento), da mais recente para a mais antiga, paginada (200; lista vazia se não houver) |
 
 Os erros 401, 404 e 409 de cada rota constam no `/openapi.json`, com o corpo `{"detail": "..."}` (schema `ErroResposta`); o 422 já constava.
 
@@ -469,7 +474,7 @@ Regras da sessão:
 
 ### Excluir a conta
 
-`DELETE /usuarios/me`, com o token de acesso e a senha no corpo, apaga a conta e **tudo o que ela tem**: veículos, oficinas, orçamentos, itens, manutenções e sessões. A exclusão é imediata e definitiva (decisão D4): não há prazo de arrependimento nem como desfazer pela API.
+`DELETE /usuarios/me`, com o token de acesso e a senha no corpo, apaga a conta e **tudo o que ela tem**: veículos, oficinas, orçamentos, itens, manutenções (com e sem orçamento) e sessões. A exclusão é imediata e definitiva (decisão D4): não há prazo de arrependimento nem como desfazer pela API.
 
 ```json
 {"senha": "senhaSegura123"}
@@ -625,7 +630,7 @@ Respostas observadas:
 | `PATCH {"id_usuario": 5}` | 422 | o dono não muda por PATCH |
 | `PATCH` ou `DELETE` em id inexistente ou de outro usuário | 404 | `Veículo não encontrado.` |
 | `DELETE` de veículo sem orçamentos | 204 | apagado; o `GET` seguinte dá 404 |
-| `DELETE /veiculos/1` pelo dono (tem orçamentos) | 409 | `Veículo possui orçamentos vinculados. Não é possível apagar o veículo.` |
+| `DELETE /veiculos/1` pelo dono (tem orçamentos ou manutenções) | 409 | `Veículo possui orçamentos ou manutenções vinculados. Não é possível apagar o veículo.` |
 
 Decisões:
 
@@ -977,8 +982,10 @@ Exemplo de `POST /veiculos/9/orcamentos/15/manutencao` (com o cabeçalho `Author
 Resposta (201):
 
 ```json
-{"id": 8, "id_orcamento": 15, "data": "2026-10-22", "km": 31200, "tipo": "PREVENTIVA", "status": "CONCLUIDA"}
+{"id": 8, "id_veiculo": 9, "id_orcamento": 15, "data": "2026-10-22", "km": 31200, "tipo": "PREVENTIVA", "status": "CONCLUIDA", "descricao": null, "categorias": []}
 ```
+
+Na manutenção de orçamento, `descricao` vem `null` e `categorias` vem vazia: o que foi trocado está nos itens do orçamento.
 
 `GET /veiculos/9/manutencoes` devolve a lista do veículo, da data mais recente para a mais antiga (empate de data: a registrada por último primeiro).
 
@@ -1013,6 +1020,59 @@ Segurança:
 
 - **O dono continua no `WHERE`:** o `POST` usa `buscar_orcamento_do_usuario` (orçamento, veículo e dono numa consulta só), e o `GET` busca o veículo com o dono e filtra as manutenções pelo **veículo já validado** (`veiculo.id`, nunca o id da URL).
 - **Uma manutenção por orçamento, com duas camadas:** o `POST` trava a linha do orçamento (`with_for_update`) e confere se já há manutenção; se mesmo assim dois pedidos chegarem juntos, a chave `UNIQUE` barra o segundo, e o `IntegrityError` vira 409, nunca 500.
+
+### Manutenção sem orçamento
+
+Quem começa a usar o app não tem histórico, e sem histórico o alerta `TROCA_RECENTE` ("você trocou isso há pouco") só funcionaria meses depois. A manutenção sem orçamento registra um serviço feito antes, ou feito sem orçamento, com o que o alerta precisa: data, km e as categorias trocadas (decisões D4 e D5 da Fase 5).
+
+Exemplo de `POST /veiculos/9/manutencoes`:
+
+```json
+{"data": "2026-01-10", "km": 30000, "tipo": "PREVENTIVA", "descricao": "Troca de óleo e filtro", "categorias": [2, 6]}
+```
+
+Resposta (201):
+
+```json
+{"id": 9, "id_veiculo": 9, "id_orcamento": null, "data": "2026-01-10", "km": 30000, "tipo": "PREVENTIVA", "status": "CONCLUIDA", "descricao": "Troca de óleo e filtro", "categorias": [2, 6]}
+```
+
+`DELETE /veiculos/9/manutencoes/9` apaga a manutenção, com ou sem orçamento (204). Não há `PATCH`: um lançamento errado se corrige apagando e lançando de novo. Apagar a manutenção de um orçamento aprovado libera o orçamento para registrar outra.
+
+Respostas observadas:
+
+| Requisição | Status | Resultado |
+|---|---|---|
+| Dono lança no próprio veículo | 201 | manutenção gravada com o veículo, sem orçamento, e uma linha por categoria; as categorias voltam em ordem crescente |
+| Limites: data de hoje, km 6.000.000, descrição de 255 caracteres, 20 categorias | 201 | aceitos |
+| Corpo sem algum campo, `null`, lista vazia, mais de 20 categorias, categoria repetida, id 0, negativo ou acima do `INTEGER`, descrição vazia, só espaços, com mais de 255 caracteres ou com byte nulo, data futura, km fora do limite, `Infinity`, tipo fora da lista | 422 | nada gravado |
+| `id_orcamento`, `id_veiculo`, `id_oficina`, `valor` ou `status` no corpo | 422 | `extra_forbidden` (sem valor nem oficina, decisão D4) |
+| Categoria que não existe (sozinha ou junto com uma válida) | 422 | `Categoria inválida.`, `loc` `["body", "categorias"]`; nada gravado |
+| Intruso lança no veículo alheio, ou em veículo inexistente | 404 | `Veículo não encontrado.`, corpo idêntico; nada gravado |
+| Dono apaga manutenção sem orçamento | 204 | manutenção e categorias apagadas |
+| Dono apaga manutenção de orçamento | 204 | apagada; o orçamento aceita uma manutenção nova |
+| Manutenção alheia, de outro veículo do dono pela URL deste, inexistente, ou já apagada | 404 | `Manutenção não encontrada.`, corpo idêntico; nada muda |
+| Sem token ou com token forjado | 401 | — |
+| `DELETE /veiculos/{id}` com manutenção | 409 | `Veículo possui orçamentos ou manutenções vinculados.`; depois de apagar a manutenção, 204 |
+| Troca recente: lançada antes do orçamento, na mesma categoria de uma peça, dentro do intervalo | 200 | alerta `TROCA_RECENTE` com o km e os meses desde a lançada |
+| Lançada e orçamento aprovado anteriores na mesma categoria | 200 | vale a troca mais recente das duas |
+| Lançada em outra categoria, com data posterior ao orçamento, em outro veículo do dono ou por outro usuário; ou já apagada | 200 | não conta |
+
+Decisões:
+
+- **Sem valor e sem oficina** (D4): um valor informado sem orçamento não entra na comparação com a comunidade, que só usa itens de orçamentos aprovados.
+- **Categorias numa tabela própria** (`manutencoes_categorias`), com chave primária (manutenção, categoria): a mesma categoria não entra duas vezes. A rota confere as categorias antes de gravar (422 sem tocar no banco); a chave estrangeira é a segunda camada.
+- **`DELETE` sem `PATCH`** (D5). As categorias saem junto pela cascata (`ON DELETE CASCADE`), a única cascata além das sessões.
+- **A lista passa a filtrar pelo veículo da manutenção** (`manutencoes.id_veiculo`), não mais pelo veículo do orçamento, para trazer os dois tipos; a ordem e a paginação são as mesmas. As categorias da página vêm numa consulta só (sem N+1).
+
+Segurança:
+
+- **Dono no `WHERE`:** o `POST` busca o veículo com o dono; o `DELETE` busca a manutenção pelo id, pelo veículo da URL e pelo dono do veículo numa consulta só, e apaga pelo id já validado.
+- **A troca recente filtra pelo veículo do orçamento já validado** (`orcamento.id_veiculo`) também na consulta nova; sem esse filtro, a manutenção de outra pessoa vazaria pelo alerta.
+- **Orçamento de outro veículo barrado no banco:** a chave estrangeira composta impede gravar uma manutenção com o orçamento de um veículo e o `id_veiculo` de outro, mesmo por fora da API.
+- **Trava do veículo ao lançar e ao registrar a manutenção de orçamento** (`FOR KEY SHARE`, antes do orçamento), como na criação de orçamento: um lançamento que chega no meio da exclusão do veículo ou da conta espera e recebe 404, em vez de virar erro de chave estrangeira; a exclusão de conta apaga as manutenções pelo veículo (as duas espécies).
+
+**Para o app.** No primeiro uso, ofereça "registrar serviços anteriores" com as categorias mais comuns (óleo, filtros, pastilhas, correia). Mostre `descricao` e `categorias` só quando `id_orcamento` for `null`; na manutenção de orçamento, mostre os itens do orçamento.
 
 ### Comparação com a comunidade
 
@@ -1103,7 +1163,8 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_orcamento_edicao.py` | corrigir e apagar orçamento e item pendentes: só os campos enviados, corrigir e decidir juntos (tudo ou nada), 409 depois da decisão, oficina e categoria inválidas, corpo inválido, item de outro orçamento, IDOR, tokens forjados, erro do banco sem 500 e as corridas com aprovação, cadastro de item e exclusão |
 | `test_alertas.py` | regras puras dos alertas: normalização da descrição, limite da mão de obra, duplicados, ordem e os orçamentos 3, 5 e 11 do seed |
 | `test_alertas_historico.py` | regras puras do preço acima do teto e da troca recente: limites, unitário × subtotal, troca mais recente, empate, intervalos só de meses e ordem final |
-| `test_manutencoes.py` | registrar e listar manutenções: regras de data e km, uma por orçamento, rajada simultânea, corpo adulterado, ids adulterados, tokens forjados, IDOR aninhado e lateral, ordem da lista e o `CHECK` do km no banco |
+| `test_manutencao_avulsa.py` | manutenção sem orçamento: lançar (limites, categorias em ordem), corpo inválido, categoria inexistente ou repetida, IDOR, tokens forjados, apagar os dois tipos, 404 idênticos, 409 ao apagar o veículo, troca recente (mesmo veículo, a mais recente, outra categoria, data posterior, outro veículo, outro usuário, apagada), as restrições do banco, erro do banco sem 500 e a trava do veículo |
+| `test_manutencoes.py` | registrar e listar manutenções (inclusive a ordem das travas, veículo antes do orçamento, contra o deadlock com a exclusão): regras de data e km, uma por orçamento, rajada simultânea, corpo adulterado, ids adulterados, tokens forjados, IDOR aninhado e lateral, ordem da lista e o `CHECK` do km no banco |
 | `test_alertas_api.py` | a rota de alertas: resposta, os 14 orçamentos do seed, teto só da fonte `MANUAL`, troca recente (status, data, outro veículo, outro usuário), ids adulterados, tokens forjados e IDOR |
 | `test_comparacao.py` | regras puras da comparação: janela de meses (fim de mês e 29/02), mínimo de usuários, mediana par e ímpar, um valor por usuário, valor falso que não puxa a mediana, diferença percentual e categorias genéricas |
 | `test_comparacao_api.py` | a rota de comparação: mediana com 5 usuários, mínimo, dono fora da comunidade, só aprovados, janela de 24 meses no limite, outro modelo, marca e combustível, normalização de marca e modelo, valor zero, um valor por usuário, as duas categorias genéricas, faixa só da fonte `MANUAL`, resposta sem dado dos outros, faixa do seed, ids adulterados, tokens forjados e IDOR |
@@ -1115,14 +1176,14 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_fuzz.py` | fuzzing gerado pelo Schemathesis a partir do `/openapi.json` (nenhum 500, resposta dentro do schema) e o byte nulo em todo campo de texto |
 | `test_cabecalhos.py` | os cabeçalhos de segurança na resposta, em rota normal e em erro |
 | `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json`; toda rota documenta os seus 401, 404 e 409 |
-| `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões) |
+| `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões e a chave composta da manutenção) |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
 
 - **Trava do banco.** O `tests/conftest.py` aborta antes do primeiro teste se o `DATABASE_URL` não apontar para `bdrevisa_teste`. Um `.env` esquecido apontando para o banco de desenvolvimento não é apagado por engano.
 - **Cada teste cria e apaga os próprios dados.** A fixture `fabrica` cadastra usuários (e-mail aleatório), oficinas, veículos, orçamentos e itens **pela API** e apaga tudo no fim, mesmo quando o teste falha. Não se usa rollback por transação porque as rotas abrem a própria `Session`, e o teste de corrida precisa de `commit` de verdade para a trava funcionar.
-- **Lixo é falha.** Uma fixture da sessão conta usuários, veículos, oficinas, orçamentos, itens e manutenções antes e depois de tudo; se sobrar uma linha, o pytest acusa.
+- **Lixo é falha.** Uma fixture da sessão conta usuários, veículos, oficinas, orçamentos, itens, manutenções e as categorias delas antes e depois de tudo; se sobrar uma linha, o pytest acusa.
 - **Sem credencial no código.** Os usuários do seed não têm senha (hash inválido de propósito). A fixture `login_seed` grava uma senha aleatória (`secrets.token_urlsafe`) só durante o teste e devolve o hash original no fim.
 - **O teste confere o efeito, não só o status.** Depois de um 404 ou 422, o teste confirma no banco que nada mudou (status do orçamento, contagem de itens, dono do veículo). Os 404 de "é de outro" e "não existe" são comparados pelo texto da resposta.
 - **Testes com a marca `lento`:** a corrida aprovar × recusar (15 rodadas com `threading.Barrier`) e a medição de tempo do login. Rodam no CI; localmente dá para pular.
@@ -1342,10 +1403,11 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Orçamento decidido não muda | depois de aprovado ou recusado, um erro de digitação no orçamento ou num item não tem correção pela API (o histórico e a comparação com a comunidade usam esses valores) | aceito; revisar com o app |
 | Oficina sem alteração nem exclusão | um nome digitado errado fica como está; nomes repetidos são aceitos | quando o produto pedir |
 | Oficinas antigas sem dono | as 5 oficinas fictícias que já existiam continuam no banco sem dono, fora das listas; orçamentos antigos ainda apontam para elas e devolvem um `id_oficina` que não aparece no `GET /oficinas` (não há rota para ler o nome dela; o app precisa mostrar algo como "oficina não cadastrada") | limpeza manual, com autorização, se for preciso |
-| Manutenção só a partir de orçamento aprovado | um serviço feito antes de usar o app (sem orçamento) não entra no histórico; o banco exige `id_orcamento` | quando o produto pedir |
-| Manutenção sem alteração, exclusão nem `EM_ANDAMENTO` | nasce `CONCLUIDA` e não muda; um lançamento errado não tem correção pela API | próximas etapas |
+| Manutenção sem alteração nem `EM_ANDAMENTO` | nasce `CONCLUIDA` e não muda; um lançamento errado se corrige apagando e lançando de novo (D5) | revisar com o app |
+| Km da manutenção sem orçamento não é conferido | o km lançado não é comparado com o do veículo nem com o histórico; um km maior que o do orçamento atual gera uma troca recente "há -500 km" | revisar com o app |
 | Manutenção não atualiza o `km_atual` do veículo | o km do serviço fica só na manutenção | revisar com o app |
-| `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções | usa a data e o km do orçamento, não os do serviço feito | etapa própria |
+| `TROCA_RECENTE` lê os orçamentos aprovados, não as manutenções deles | usa a data e o km do orçamento, não os do serviço feito; só a manutenção sem orçamento entra com a própria data e km | etapa própria |
+| Apagar a manutenção de um orçamento não muda a troca recente | o alerta lê o orçamento aprovado, então a troca continua contando; só apagar a manutenção sem orçamento tira a troca do alerta | revisar com o app |
 | Paginação por deslocamento | se um item entra ou sai entre uma página e outra, a página seguinte repete ou pula um item; o app recarrega do começo depois de cadastrar ou apagar. Com o teto de 10 000 no `deslocamento`, uma lista acima de 10 100 itens não é lida até o fim | paginação por cursor, se as listas crescerem |
 | Alterar veículo no instante em que ele é apagado | hipótese da revisão, não executada: o `PATCH /veiculos/{id}` lê o veículo sem trava; se a exclusão do veículo (ou da conta) terminar antes do `UPDATE`, o SQLAlchemy levanta `StaleDataError`, que vira 500. Já existia contra `DELETE /veiculos` | travar o veículo na leitura do `PATCH` (item próprio) |
 | Exclusão sem volta e sem cópia | a conta some na hora; não há prazo de arrependimento nem exportação dos dados antes (portabilidade da LGPD) | exportação, quando o produto pedir |
@@ -1479,6 +1541,7 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] API: corrigir e apagar orçamento e item `PENDENTE`
 - [x] API: oficinas privadas por usuário, listagens (veículos, orçamentos com total, oficinas), `GET /usuarios/me` e 401/404/409 no `/openapi.json`
 - [x] Histórico de manutenções (a partir do orçamento aprovado)
+- [x] Manutenção sem orçamento (histórico de antes do app, alimenta a troca recente) e exclusão de manutenção
 - [x] Paginação nas listagens (`limite` e `deslocamento`)
 - [x] Exclusão da conta (`DELETE /usuarios/me`): senha no corpo, limite por conta, todos os dados numa transação
 - [x] Tabela `alertas` sem uso removida por migração (os alertas são calculados a cada consulta)
