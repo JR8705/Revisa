@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (970 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (1108 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -51,6 +51,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Dono no `WHERE` (IDOR aninhado) | testes de posse; a mutação que remove a defesa derruba 6 testes |
 | Consulta interna pelo objeto validado (IDOR lateral) | teste do vazamento; a mutação derruba 17 testes |
 | Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
+| Corrigir e apagar orçamento e item pendentes: item filtrado pelo orçamento validado, oficina com dono, só `PENDENTE`, trava da linha | 21 mutações medidas; as 21 derrubam testes (ver "Corrigir e apagar orçamento e item pendentes") |
 | Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Exclusão da conta: senha, limite por conta antes do argon2, travas em ordem fixa, dono no `WHERE` de cada `DELETE` | 22 mutações medidas; as 22 derrubam testes (ver "Exclusão da conta") |
@@ -308,6 +309,53 @@ A última linha é esperada no banco local: a ordenação padrão dele já põe 
 | Padrão de 100 em vez de 50 | 2 |
 
 Na primeira rodada, duas mutações passaram: o desempate (nenhum teste tinha nomes repetidos) e o padrão (o teste lia o valor do próprio `config.py` e mudava junto com ele). Os testes passaram a fixar os números documentados (50, 100 e 10 000) e ganharam o caso de oficinas com o mesmo nome; as duas foram medidas de novo e caem. A revisão independente pediu a mutação "orçamentos sem `limite`", medida depois com os testes finais.
+
+### Corrigir e apagar orçamento e item pendentes
+
+**Cenário.** Até a Fase 5, orçamento e item só podiam ser criados; um erro de digitação ficava para sempre. Quatro rotas novas (`PATCH` e `DELETE` do orçamento e do item) abrem quatro formas de escrever num dado que pode ser de outra pessoa. O atacante tentaria:
+
+1. **Mexer no orçamento alheio** trocando os ids da URL (o IDOR aninhado de sempre), agora em rotas de escrita.
+2. **Mexer num item alheio pela URL de um orçamento próprio:** `PATCH /veiculos/{meu}/orcamentos/{meu}/itens/{item_da_vitima}`. Se a consulta do item filtrar só pelo id, a posse do orçamento não protege o item.
+3. **Ligar o orçamento à oficina de outra pessoa** pelo `id_oficina` do corpo, para descobrir quais ids de oficina existem ou misturar os dados dela com os seus (a regra que a Fase 3 fechou no `POST`).
+4. **Reescrever o passado:** mudar valor, km ou data de um orçamento já aprovado, que alimenta o histórico, a troca recente e a comparação com a comunidade.
+5. **Corrida com a aprovação:** corrigir ou apagar no mesmo instante em que o orçamento é aprovado, para aprovar um valor e gravar outro, ou cadastrar um item no meio da exclusão e deixar um item solto.
+6. **Corpo adulterado:** `null` nos campos, corpo vazio, `status: PENDENTE` (reabrir), campos que não existem (`id`, `id_veiculo`, `total`).
+
+**O que foi feito.** As quatro rotas, sem migração (decisões D1, D3 e D6 da Fase 5). `test_orcamento_edicao.py` confere o banco depois de cada resposta (orçamento, itens e o vizinho do mesmo veículo), com dono × intruso, e roda as corridas com uma transação que segura a trava enquanto a requisição chega.
+
+**Defesa.**
+
+- **Dono no `WHERE` do orçamento** (`buscar_orcamento_do_usuario`), o mesmo das outras rotas aninhadas: orçamento alheio, veículo alheio ou ids que não combinam dão o mesmo 404.
+- **Item filtrado pelo orçamento já validado:** `buscar_item_do_orcamento` procura o id do item **e** `id_orcamento` igual ao do orçamento que passou pela posse, nunca pelo id da URL. O item de outro orçamento (alheio ou do próprio dono) dá 404 `Item não encontrado.`, igual a um item inexistente.
+- **Oficina com o dono no `WHERE`:** a oficina nova precisa ser do usuário do token; a de outro usuário, a sem dono e a inexistente dão a mesma resposta (422 `Oficina inválida.`).
+- **Ordem das respostas:** 404 do orçamento (posse) → 404 do item → 409 (estado) → 422 (oficina, categoria). Com corpo válido, o intruso não descobre se o orçamento já foi decidido nem se a oficina dele seria aceita; corpo inválido dá 422 antes de qualquer consulta, igual para todo alvo.
+- **Só `PENDENTE` muda:** `transicao_valida` exige `PENDENTE` também na correção sem status; orçamento decidido dá 409 nas quatro rotas, e nada muda.
+- **Trava da linha do orçamento** (`FOR UPDATE`) nas quatro rotas, a mesma da aprovação e do `POST` de item. Quem chega no meio da aprovação espera e recebe 409; o item que chega no meio da exclusão espera e recebe 404. Nenhuma rota nova trava o veículo, então a ordem das travas continua a da exclusão de conta (veículo → orçamento).
+- **Tudo ou nada:** correção e decisão no mesmo `commit`; aprovar sem item dá 409 e desfaz a correção. Apagar o orçamento apaga os itens antes, na mesma transação.
+- **Schemas com `extra="forbid"`, pelo menos um campo e `null` recusado** (o campo tem tipo não opcional com padrão `None`, como no `PATCH` de veículo); `status` só aceita `APROVADO` ou `RECUSADO`.
+- **Recusa do banco não vira 500:** restrição violada no `commit` dá `rollback`, log sem dados do usuário (`avisar_erro_banco`) e 409 ou 422.
+
+**Garantia.** Mutações medidas em 17/12/2026, uma por vez, rodando `test_orcamento_edicao.py` e `test_aprovacao.py` (194 testes; 195 nas duas remedidas depois da revisão): 21 mutações, as 21 derrubam testes.
+
+| Mutação | Testes que caem |
+|---|---|
+| Sem a trava do orçamento: `PATCH` / `DELETE` do orçamento | 2 / 2 (os testes de corrida) |
+| Sem a trava do orçamento: `PATCH` / `DELETE` do item | 1 / 1 |
+| `PATCH` do orçamento sem checar o status | 13 |
+| Sem checar `PENDENTE`: `DELETE` do orçamento / `PATCH` do item / `DELETE` do item | 4 / 3 / 3 |
+| Oficina sem o dono no `WHERE` | 1 |
+| Item sem o orçamento no `WHERE` | 4 |
+| Corrigir e aprovar sem exigir item | 4 |
+| Sem `exclude_unset`: orçamento / item (campos não enviados viram `None`) | 34 / 2 |
+| Item sem checar a categoria | 1 |
+| Apagar o orçamento sem apagar os itens antes | 5 |
+| Erro do banco sem tratamento: `DELETE` do orçamento / `PATCH` do item | 1 / 1 |
+| Corpo vazio aceito: orçamento / item | 2 / 1 |
+| Sem `extra="forbid"`: orçamento / item | 8 / 3 |
+
+Na primeira rodada, três mutações (as dos erros do banco e a do `DELETE` sem apagar os itens) deixaram lixo no banco de teste: a exceção escapava da rota antes de o teste desfazer a troca do `commit`, e a limpeza da `fabrica` rodava com o `commit` ainda trocado. O teste passou a usar `monkeypatch.context()`, que desfaz a troca mesmo com exceção; o lixo (6 usuários de teste e os dados deles) foi apagado, e as três foram medidas de novo, sem sobra.
+
+**Revisão independente.** Uma revisão com contexto limpo (técnica e funcional), sem Crítico nem Alto. O único achado (Baixo): num orçamento sem itens, `{"id_oficina": <de outro usuário>, "status": "APROVADO"}` dava 422 em vez de 409, fora da ordem do projeto, e os campos eram aplicados antes da consulta do item, fora do `try` do `commit`. A checagem do item passou para antes de aplicar qualquer campo, com teste novo para esse caso; a mutação "corrigir e aprovar sem exigir item" e a da oficina sem o dono foram medidas de novo (4 e 1).
 
 ### O que não é IDOR
 
@@ -794,7 +842,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 970 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 1108 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -804,6 +852,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | IDOR aninhado e lateral | `test_orcamentos.py`, `test_aprovacao.py`, `test_alertas_api.py`, `test_veiculos.py`, `test_manutencoes.py` |
 | Oficinas privadas e listagens | `test_oficinas.py`, `test_orcamentos.py`, `test_veiculos.py`, `test_auth.py`, `test_seed.py` |
 | Paginação das listagens | `test_paginacao.py` |
+| Corrigir e apagar orçamento e item pendentes | `test_orcamento_edicao.py`, `test_aprovacao.py` |
 | Histórico de manutenções (posse, uma por orçamento, rajada) | `test_manutencoes.py`, `test_seed.py` |
 | Entrada inválida | `test_fuzz.py`, `test_aprovacao.py` (red team) |
 | Limite de tentativas e IP atrás de proxy | `test_limite.py` |

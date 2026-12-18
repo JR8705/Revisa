@@ -23,6 +23,9 @@ ROTAS_COM_409 = {
     ("/usuarios/me", "delete"),
     ("/veiculos/{id_veiculo}", "delete"),
     ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}", "patch"),
+    ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}", "delete"),
+    ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens/{id_item}", "patch"),
+    ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens/{id_item}", "delete"),
     ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/itens", "post"),
     ("/veiculos/{id_veiculo}/orcamentos/{id_orcamento}/manutencao", "post"),
 }
