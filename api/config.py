@@ -1,4 +1,5 @@
 import os
+import re
 
 from dotenv import load_dotenv
 
@@ -41,3 +42,17 @@ CATEGORIAS_SEM_COMPARACAO = (28, 29)
 PROXIES_CONFIAVEIS = int(os.getenv("PROXIES_CONFIAVEIS", "0"))
 if PROXIES_CONFIAVEIS < 0:
     raise RuntimeError("ERRO! PROXIES_CONFIAVEIS não pode ser negativo.")
+
+
+def ler_origens_cors(valor: str) -> tuple[str, ...]:
+    origens = tuple(o.strip() for o in valor.split(",") if o.strip())
+    for origem in origens:
+        if not re.fullmatch(r"https?://[a-z0-9.-]+(:[0-9]{1,5})?", origem):
+            raise RuntimeError(
+                f"ERRO! Origem inválida em CORS_ORIGENS: {origem!r}. "
+                "Use esquema://host[:porta], em minúsculas e sem barra no fim."
+            )
+    return origens
+
+
+CORS_ORIGENS = ler_origens_cors(os.getenv("CORS_ORIGENS", ""))
