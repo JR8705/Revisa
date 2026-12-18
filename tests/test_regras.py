@@ -88,6 +88,9 @@ def test_calcular_total_sem_itens():
         (RECUSADO, APROVADO, False),
         (RECUSADO, RECUSADO, False),
         (RECUSADO, PENDENTE, False),
+        (PENDENTE, None, True),
+        (APROVADO, None, False),
+        (RECUSADO, None, False),
     ],
 )
 def test_transicao_valida(atual, novo, esperado):
