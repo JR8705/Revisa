@@ -6,7 +6,7 @@ export function Campo({ rotulo, ...props }: TextInputProps & { rotulo: string })
   return (
     <View style={estilos.campo}>
       <Text style={estilos.rotulo}>{rotulo}</Text>
-      <TextInput style={estilos.entrada} autoCapitalize="none" {...props} />
+      <TextInput style={estilos.entrada} autoCapitalize="none" accessibilityLabel={rotulo} {...props} />
     </View>
   );
 }
@@ -40,6 +40,14 @@ export function Aviso({ texto }: { texto: string | null }) {
   ) : null;
 }
 
+export function Carregando() {
+  return (
+    <View style={estilos.carregando}>
+      <Text style={estilos.textoCarregando}>Carregando...</Text>
+    </View>
+  );
+}
+
 export function Tela({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
     <View style={estilos.tela}>
@@ -50,6 +58,8 @@ export function Tela({ titulo, children }: { titulo: string; children: ReactNode
 }
 
 const estilos = StyleSheet.create({
+  carregando: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  textoCarregando: { fontSize: 18, color: '#333' },
   tela: { flex: 1, padding: 24, gap: 16, justifyContent: 'center', maxWidth: 480, width: '100%', alignSelf: 'center' },
   titulo: { fontSize: 28, fontWeight: '700' },
   campo: { gap: 4 },

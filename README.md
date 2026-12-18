@@ -334,7 +334,7 @@ npm ci --ignore-scripts         # instala o que está no package-lock.json, sem 
 cp .env.example .env            # EXPO_PUBLIC_API_URL=http://localhost:8000
 npm run web
 
-npm test                        # testes da sessão (jest)
+npm test                        # testes das telas e da sessão (jest)
 npm run lint && npm run tipos   # ESLint e checagem de tipos
 npm run auditoria               # npm audit: falha com qualquer vulnerabilidade fora da lista aceita
 ```
@@ -1222,7 +1222,7 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões e a chave composta da manutenção) |
 | `test_cors_aplicativo.py` | o CORS por origem: a origem da lista manda `Authorization`, `PATCH` e `DELETE`, sem credenciais e com `Vary: Origin`; a origem da lista também lê as respostas de erro (401, 404); origens fora da lista (outra porta, `https`, `127.0.0.1`, subdomínio com o mesmo começo, `null`) recebem 400 no pedido de verificação e continuam no CORS público; lista vazia bloqueia todos; a variável recusa `*`, barra no fim, caminho, maiúsculas e outros esquemas; sem a variável, a lista fica vazia |
 | `test_tipos_do_app.py` | os tipos da sessão escritos à mão no app (`app/src/api/tipos.ts`) têm os mesmos campos e tipos do `/openapi.json` |
-| `app/testes/*.test.ts` (jest) | a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
+| `app/testes/*.test.ts?(x)` (jest) | as telas, renderizadas com as rotas de verdade (`renderRouter`): login e cadastro levam à tela inicial, sair volta ao login, "Carregando..." enquanto restaura, erro ao abrir com "Tentar de novo"; e a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
