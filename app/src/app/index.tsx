@@ -1,25 +1,38 @@
-import { Redirect } from 'expo-router';
-import { ActivityIndicator, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Text } from 'react-native';
 
 import { Aviso, Botao, Tela } from '../componentes/Formulario';
 import { useSessao } from '../sessao/contexto';
+import { mensagemDeErro } from '../sessao/mensagem';
 
-export default function Entrada() {
-  const { situacao, aviso, tentarDeNovo } = useSessao();
-  if (situacao === 'carregando') {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center' }}>
-        <ActivityIndicator size="large" />
-      </View>
-    );
+export default function Inicio() {
+  const { usuario, sair } = useSessao();
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const enviando = useRef(false);
+
+  async function enviar() {
+    if (enviando.current) {
+      return;
+    }
+    enviando.current = true;
+    setAviso(null);
+    setOcupado(true);
+    try {
+      await sair();
+    } catch (erro) {
+      setAviso(mensagemDeErro(erro));
+      setOcupado(false);
+    } finally {
+      enviando.current = false;
+    }
   }
-  if (situacao === 'erro') {
-    return (
-      <Tela titulo="Revisa">
-        <Aviso texto={aviso} />
-        <Botao texto="Tentar de novo" aoTocar={tentarDeNovo} />
-      </Tela>
-    );
-  }
-  return <Redirect href={situacao === 'dentro' ? '/inicio' : '/login'} />;
+
+  return (
+    <Tela titulo={`Olá, ${usuario?.nome ?? ''}`}>
+      <Text>{usuario?.email}</Text>
+      <Aviso texto={aviso} />
+      <Botao texto="Sair" aoTocar={enviar} ocupado={ocupado} />
+    </Tela>
+  );
 }
