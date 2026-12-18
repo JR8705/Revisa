@@ -71,7 +71,8 @@
 
 ## Testes/CI
 
-- **Fato:** o detector de lixo (`banco_sem_lixo` no `conftest.py`) conta as tabelas inteiras: duas execuções de pytest ao mesmo tempo no mesmo banco dão falso "lixo".
+- **Fato (confirmado de novo em 17/12/2026):** duas execuções de pytest ao mesmo tempo no `bdrevisa_teste` dão **falso alarme**: o detector de lixo (`banco_sem_lixo` no `conftest.py`) conta as tabelas inteiras, e o `esperar_bloqueio()` (`tests/apoio.py`) conta as esperas de trava do banco inteiro pelo `pg_stat_activity`, então os testes de corrida também se confundem. Interromper uma execução no meio deixa dados da `fabrica` sem apagar (conferir as contagens do seed depois). Regra: uma execução por vez; revisor independente não roda pytest enquanto a suíte ou as mutações estiverem rodando.
+- **Armadilha (17/12/2026):** `monkeypatch.setattr(Session, "commit", ...)` seguido de `monkeypatch.undo()` no corpo do teste: se a requisição levantar exceção, o `undo` não roda e a limpeza da `fabrica` tenta o `commit` ainda trocado, deixando lixo. Usar `with monkeypatch.context() as m:` (`test_erro_do_banco_nao_vira_500` em `tests/test_orcamento_edicao.py`).
 - **Armadilha (16/12/2026):** teste que grava pelo `login_seed` ou fora da `fabrica` deixa lixo **quando a defesa é removida na mutação** (o 201 inesperado nunca é apagado) e contamina as mutações seguintes. Apagar o que foi criado antes do `assert` e registrar na `fabrica` tudo que ela cria (`criar_oficina` guarda o id).
 - **Armadilha (17/12/2026):** teste que importa o valor de `api/config.py` (ex.: `PAGINA_PADRAO`) muda junto com a mutação do próprio valor e não pega nada. Número que é contrato documentado fica escrito no teste (`tests/test_paginacao.py`: 50, 100, 10 000).
 - **Armadilha (17/12/2026):** ordem sem desempate passa nos testes se nenhum caso tem a chave repetida; o `ORDER BY` com `LIMIT` do PostgreSQL não é estável. Teste de paginação precisa de linhas com a mesma chave (oficinas de mesmo nome).
