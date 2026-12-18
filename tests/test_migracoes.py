@@ -105,3 +105,45 @@ def test_sessoes_com_nomes_da_migracao_e_cascata():
         assert "ON DELETE CASCADE" in restricoes[nome], nome
         assert "DEFERRABLE" in restricoes[nome], nome
     assert set(nomes[4:]) <= set(indices)
+
+
+def test_manutencao_sem_orcamento_com_nomes_da_migracao():
+    migracao = (
+        RAIZ / "alembic" / "versions" / "c41f8a2d6e09_manutencao_sem_orcamento.py"
+    ).read_text(encoding="utf-8")
+    nomes = (
+        "fk_manutencoes_orcamento_do_veiculo",
+        "fk_manutencoes_id_veiculo",
+        "ck_manutencoes_descricao_sem_orcamento",
+        "uq_orcamentos_id_id_veiculo",
+        "fk_manutencoes_categorias_id_manutencao",
+        "fk_manutencoes_categorias_id_categoria",
+        "pk_manutencoes_categorias",
+        "ix_manutencoes_id_veiculo_data",
+        "manutencoes_id_orcamento_fkey",
+    )
+    for nome in nomes:
+        assert f"'{nome}'" in migracao, nome
+    with engine.connect() as conexao:
+        restricoes = dict(
+            conexao.execute(
+                text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid IN ('manutencoes'::regclass, "
+                    "'manutencoes_categorias'::regclass, 'orcamentos'::regclass) "
+                    "AND contype IN ('f', 'c', 'u', 'p')"
+                )
+            ).all()
+        )
+        indices = conexao.scalars(
+            text("SELECT indexname FROM pg_indexes WHERE tablename = 'manutencoes'")
+        ).all()
+    assert set(nomes[:7]) <= set(restricoes)
+    assert "manutencoes_id_orcamento_fkey" not in restricoes
+    assert restricoes["fk_manutencoes_orcamento_do_veiculo"].startswith(
+        "FOREIGN KEY (id_orcamento, id_veiculo) REFERENCES orcamentos(id, id_veiculo)"
+    )
+    assert "ON DELETE CASCADE" in restricoes["fk_manutencoes_categorias_id_manutencao"]
+    for nome in nomes[:2] + nomes[4:6]:
+        assert "DEFERRABLE" in restricoes[nome], nome
+    assert "ix_manutencoes_id_veiculo_data" in indices

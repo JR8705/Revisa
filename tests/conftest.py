@@ -24,6 +24,7 @@ from api.models import (  # noqa: E402
     CategoriaItem,
     ItemOrcamento,
     Manutencao,
+    ManutencaoCategoria,
     Oficina,
     Orcamento,
     Sessao,
@@ -48,6 +49,7 @@ def contar_linhas():
                 Orcamento,
                 ItemOrcamento,
                 Manutencao,
+                ManutencaoCategoria,
             )
         }
 
@@ -167,7 +169,7 @@ class Fabrica:
             usuarios = select(Usuario.id).where(Usuario.email.in_(self.emails))
             veiculos = select(Veiculo.id).where(Veiculo.id_usuario.in_(usuarios))
             orcamentos = select(Orcamento.id).where(Orcamento.id_veiculo.in_(veiculos))
-            s.execute(delete(Manutencao).where(Manutencao.id_orcamento.in_(orcamentos)))
+            s.execute(delete(Manutencao).where(Manutencao.id_veiculo.in_(veiculos)))
             s.execute(
                 delete(ItemOrcamento).where(ItemOrcamento.id_orcamento.in_(orcamentos))
             )
