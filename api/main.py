@@ -15,11 +15,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.datastructures import Headers
 
 from api.alertas import gerar_alertas
 from api.comparacao import gerar_comparacao, referencia_comunidade
 from api.config import (
     CATEGORIAS_SEM_COMPARACAO,
+    CORS_ORIGENS,
     DESLOCAMENTO_MAXIMO,
     DIAS_CONTA_COMUNIDADE,
     JANELA_CADASTRO,
@@ -167,14 +169,35 @@ CABECALHOS_SEGURANCA = {
 }
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
-    expose_headers=["Retry-After"],
-    allow_credentials=False,
-)
+class CorsPorOrigem:
+    def __init__(self, app, origens):
+        self.origens = frozenset(origens)
+        self.publico = CORSMiddleware(
+            app,
+            allow_origins=["*"],
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+            expose_headers=["Retry-After"],
+            allow_credentials=False,
+        )
+        self.aplicativo = CORSMiddleware(
+            app,
+            allow_origins=sorted(self.origens),
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["Retry-After"],
+            allow_credentials=False,
+        )
+
+    async def __call__(self, scope, receive, send):
+        origem = Headers(scope=scope).get("origin") if scope["type"] == "http" else None
+        if origem in self.origens:
+            await self.aplicativo(scope, receive, send)
+        else:
+            await self.publico(scope, receive, send)
+
+
+app.add_middleware(CorsPorOrigem, origens=CORS_ORIGENS)
 
 
 @app.middleware("http")
