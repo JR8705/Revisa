@@ -1,3 +1,4 @@
+import os
 import secrets
 import uuid
 from datetime import date
@@ -6,6 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
+
+os.environ["CORS_ORIGENS"] = "http://localhost:8081"
 
 from api.database import engine
 

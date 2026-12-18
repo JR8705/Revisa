@@ -19,7 +19,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 
 | Ambiente | O que é | Usado para |
 |---|---|---|
-| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (1204 testes), fuzzing, mutações |
+| Testes | PostgreSQL recriado do `schema.sql` + `seed.sql`, igual ao CI | pytest (1255 testes), fuzzing, mutações |
 | Contêiner local | Docker Compose (API + PostgreSQL) na máquina do autor | varredura pesada (ZAP ativo, sqlmap no nível máximo) |
 | Produção | Render (contêiner) + Neon (PostgreSQL gerenciado), planos gratuitos | medição dos proxies, varredura leve |
 
@@ -53,6 +53,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Oficina privada: dono no `WHERE` ao criar orçamento e nas listas novas | testes de posse; as mutações estão em "Oficinas privadas e listagens" |
 | Corrigir e apagar orçamento e item pendentes: item filtrado pelo orçamento validado, oficina com dono, só `PENDENTE`, trava da linha | 21 mutações medidas; as 21 derrubam testes (ver "Corrigir e apagar orçamento e item pendentes") |
 | Manutenção sem orçamento: dono no `WHERE`, troca recente pelo veículo validado, chave composta no banco, trava do veículo | 21 mutações medidas (17 no código, 4 no banco); as 21 derrubam testes (ver "Manutenção sem orçamento") |
+| App Expo: CORS por origem (lista fixa, vazia em produção) e sessão no aparelho (fila única, token fora do `localStorage`) | 27 mutações medidas; todas derrubam testes ou o lint (ver "App Expo: CORS por origem") |
 | Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Exclusão da conta: senha, limite por conta antes do argon2, travas em ordem fixa, dono no `WHERE` de cada `DELETE` | 22 mutações medidas; as 22 derrubam testes (ver "Exclusão da conta") |
@@ -833,7 +834,7 @@ Uma 23ª mutação ("orçamentos de qualquer veículo", sem o dono na subconsult
 **Defesa.** `CORSMiddleware` com `allow_origins=["*"]`, `allow_methods=["GET", "POST"]`, `allow_headers=["Content-Type"]`, `expose_headers=["Retry-After"]` e `allow_credentials=False`.
 
 - O navegador de outro site consegue ler o catálogo e mandar JSON para o cadastro e o login. Isso não abre nada novo: qualquer pessoa já fazia esses mesmos pedidos por fora do navegador (curl, script), e o limite de tentativas (429) continua valendo por IP e por e-mail.
-- **O cabeçalho `Authorization` continua bloqueado** (o pedido de verificação recebe 400), e o token não vai em cookie (`allow_credentials=False`). Por isso nenhum site consegue usar o token de ninguém pelo navegador: as rotas com dono continuam fechadas para outras origens, inclusive os `POST` de veículo, orçamento e item.
+- **O cabeçalho `Authorization` continua bloqueado** para qualquer origem fora da lista `CORS_ORIGENS`, que é vazia em produção (o pedido de verificação recebe 400; ver "App Expo: CORS por origem"), e o token não vai em cookie (`allow_credentials=False`). Por isso nenhum site consegue usar o token de ninguém pelo navegador: as rotas com dono continuam fechadas para outras origens, inclusive os `POST` de veículo, orçamento e item.
 - `PATCH`, `PUT` e `DELETE` continuam bloqueados.
 - O `Retry-After` do 429 fica legível para o aplicativo, que mostra quanto tempo falta.
 
@@ -853,6 +854,71 @@ Aplicativos nativos não passam por CORS: para eles a proteção continua sendo 
 | ordem pela collation `C` em vez da `und-x-icu` (acentuados no fim da lista) | 1 teste cai |
 | sem `response_model` | **nenhum cai**: hoje o model tem as mesmas 5 colunas do schema (mutação equivalente). O teste da lista branca passa a valer no dia em que a tabela ganhar uma coluna nova |
 
+## App Expo: CORS por origem e sessão no aparelho
+
+**Cenário.** O app Expo roda no navegador durante o desenvolvimento (`npx expo start --web`, em `http://localhost:8081`) e precisa mandar o token. Até aqui o CORS não liberava o cabeçalho `Authorization` para ninguém. Liberar para todo mundo deixaria qualquer site usar um token que o próprio site tivesse. No aparelho, o risco é outro: guardar o token de renovação onde outro código lê, ou renovar duas vezes ao mesmo tempo. A API trata isso como cópia do token (decisão D3) e derruba a sessão. Quem atacaria tentaria:
+
+1. Um site com origem parecida com a da lista (`http://localhost:8081.atacante.example`, `https://localhost:8081`, `http://127.0.0.1:8081`, `null`) mandando `Authorization` ou `DELETE`.
+2. Uma lista mal configurada em produção (`*`, origem com caminho, maiúsculas) liberando tudo.
+3. Ler o token de renovação guardado no navegador (`localStorage`) por XSS ou por uma extensão, ou achá-lo em log.
+4. Um app que renova em paralelo e desloga o próprio usuário, ou que repete uma renovação sem resposta e, com isso, fecha a sessão como reuso.
+
+**O que foi feito.**
+- **Na API:** `CorsPorOrigem` (`api/main.py`) escolhe entre dois `CORSMiddleware` pela origem exata do pedido. A lista vem de `CORS_ORIGENS` (`api/config.py`) e é validada na subida: só `http(s)://host[:porta]` em minúsculas. Sem a variável, a lista fica vazia, que é o caso de produção.
+- **No app** (`app/`, Expo SDK 58), o `ClienteApi` (`app/src/sessao/cliente.ts`) segue as regras de "Para o app" do README.
+- Plano aprovado pelo Wellington em 18/12/2026, com o ajuste do CORS por lista fixa.
+- O fluxo inteiro rodou contra a API local com a origem `http://localhost:8081`, numa conta de teste apagada no fim: cadastro, login, perfil, renovação com rotação, logout, sessão perdida, token antigo recusado e exclusão da conta. Todas as respostas voltaram com `Access-Control-Allow-Origin: http://localhost:8081`.
+
+**Defesa.**
+- **Origem fora da lista:** fica no CORS público (sem `Authorization`, sem `PATCH`/`DELETE`, preflight 400). A origem da lista recebe `Authorization`, `PATCH` e `DELETE`, nunca credenciais, com `Vary: Origin`.
+- **Lista inválida:** a API não sobe.
+- **Token de acesso só na memória.** O token de renovação fica no `expo-secure-store` no celular e só na memória na web. O ESLint proíbe `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie` e `console` no código do app.
+- **Renovação em fila única:**
+  - o token novo é guardado antes de repetir o pedido;
+  - a renovação sem resposta não é repetida (a sessão é perdida e o app pede a senha);
+  - 429 mantém o token e bloqueia novas renovações até o `Retry-After`;
+  - 401, 422 ou 500 na renovação apagam o token.
+- **Logout:** espera a renovação em andamento; com 401, renova e repete o logout. Só apaga o token com o 204 ou quando a API confirma que a sessão já não vale; com 429, erro do servidor ou sem rede, mantém a sessão.
+- **Ao abrir o app:** só a sessão perdida manda para o login; os outros erros mostram "Tentar de novo" e mantêm o token (a sessão não fica órfã no servidor).
+- **Envio duplo:** os formulários ignoram o segundo envio enquanto o primeiro não termina.
+- **Revisão independente:** nenhum achado crítico ou alto. Dois médios corrigidos: o logout apagava o token sem fechar a sessão (com 5xx ou sem rede) e a abertura do app mandava para o login com 429. Três baixos corrigidos: o `Retry-After` não era respeitado, o logout não esperava a renovação em andamento e o Enter duas vezes enviava duas vezes. A hipótese de um 401 atrasado apagar a sessão nova não procede: a conferência do token usado faz o pedido repetir com o token novo.
+- **Dependências do app:**
+  - `package-lock.json` versionado;
+  - `npm ci --ignore-scripts` no CI, com o script do `@parcel/watcher` negado no `package.json` (`allowScripts`);
+  - `npm audit` com a lista de exceções por GHSA (`app/scripts/auditoria.mjs`);
+  - Dependabot semanal;
+  - `actions/setup-node` fixado por SHA conferido (v7.2.0).
+
+**Garantia.** `tests/test_cors_aplicativo.py` (45 testes), `tests/test_tipos_do_app.py` (6) e `app/testes` (57 testes do jest). Mutações medidas em 18/12/2026, uma por vez, depois das correções da revisão: 27 no total (7 na API, 20 no app), e todas derrubam testes ou o lint. Três sobreviveram na primeira medição e passaram a cair depois de o teste ganhar um caso novo (marcadas abaixo).
+
+| Mutação | Resultado |
+|---|---|
+| API: todas as origens no CORS do app | 29 testes caem |
+| API: origem comparada pelo começo (`startswith`) | 4 caem |
+| API: CORS do app com credenciais | 6 caem |
+| API: CORS público com `Authorization` | 8 caem |
+| API: CORS do app sem `PATCH` e `DELETE` | 2 caem |
+| API: a variável aceita origem fora do formato | 5 caem |
+| API: lista padrão não vazia (sem a variável) | 1 cai |
+| App: sem fila única na renovação | 1 cai |
+| App: renovação sem resposta repetida | 1 cai |
+| App: 429 na renovação apaga a sessão | 2 caem |
+| App: recusa da renovação não apaga o token | 4 caem |
+| App: não guarda o token de renovação novo | 14 caem |
+| App: ignora o vencimento do token de acesso | 1 cai |
+| App: logout com 401 não renova / engole o 429 e apaga o token / apaga com erro do servidor / não espera a renovação em andamento | 2 / 1 / 1 / 1 caem |
+| App: renovação ignora o `Retry-After` | 1 cai |
+| App: abrir o app com 429 manda para o login | 3 caem |
+| App: 401 depois de renovar não encerra a sessão | 1 cai |
+| App: cofre do celular sem `SecureStore` | 1 cai |
+| App: cofre da web no `localStorage` / token no `console` | o ESLint acusa 1 erro em cada |
+| App: tipo da sessão diferente do da API | 1 teste do pytest cai |
+| App: pedido não espera a renovação em andamento | sobreviveu na primeira medição (só custava um pedido a mais com o token velho); com o teste novo, 1 cai |
+| App: todo 401 renova, sem conferir o token usado | sobreviveu na primeira medição (custava uma renovação a mais, válida); com o teste novo, 1 cai |
+| App: 401 tardio não espera a segunda renovação em andamento | sobreviveu na segunda medição; o teste novo mostra o efeito (o pedido repete com o token vencido e a sessão é perdida); 1 cai |
+
+Vulnerabilidades aceitas no npm, todas moderadas, em ferramentas de build e de teste: GHSA-g3hv-75wg-m249 e GHSA-c859-jr93-m5j4 (`minimatch`, via `@expo/fingerprint`), GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c e GHSA-c6wh-w8c3-cv3g (`glob`, via jest). Todas dependem de padrões de arquivo controlados por quem ataca; aqui os padrões vêm da configuração do repositório. A "correção" do npm rebaixaria o Expo para o SDK 52 ou o `jest-expo` para o 56.
+
 ## Limites conhecidos
 
 O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um risco aceito com motivo, não um esquecimento.
@@ -866,7 +932,8 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 Fila do semáforo do argon2 sem tempo máximo | uma rajada longa deixa pedidos legítimos esperando sem resposta; não foi medido com a CPU de produção | junto com o limite externo |
 | 🟡 Duas renovações ao mesmo tempo derrubam a sessão | a detecção de reuso não tem tolerância (D3): um app que renove em paralelo desloga o próprio usuário | regra do app: renovar uma vez por vez |
 | 🟡 Sem "sair de todos os aparelhos" | quem perdeu o celular só fecha a sessão dele pelo próprio celular ou esperando os prazos; não há troca de senha que feche as outras sessões | junto com a troca de senha |
-| 🟡 Logout só pelo app nativo | o CORS não libera `Authorization`, então um app no navegador não chama `POST /logout` | aceito (decisão do CORS) |
+| 🟡 Versão web do app só em desenvolvimento | a lista `CORS_ORIGENS` de produção é vazia; o app no navegador só chama as rotas com token na máquina de desenvolvimento | depois do PR E do app, publicando a origem na lista |
+| 🟡 5 vulnerabilidades moderadas aceitas no npm | ferramentas de build e teste (`glob`, `minimatch`); ver "App Expo: CORS por origem" | rever a cada atualização do Expo |
 | 🟡 Sem `Content-Security-Policy` nem `X-Frame-Options`; `/docs` público | uma política rígida quebraria a documentação interativa; o `/docs` mostra o mapa da API a qualquer pessoa (sem dados) | quando o `/docs` sair de produção ou ganhar política própria |
 | 🟡 Sem limite de itens por orçamento | um orçamento com milhares de itens deixa a rota de alertas cara (negação de serviço por um usuário autenticado) | antes de ter usuários reais |
 | 🟡 A API conecta ao banco com um usuário de permissão ampla | se houver uma injeção no futuro, o estrago não fica restrito às tabelas da aplicação | papel com permissão mínima, depois do marco |
@@ -885,7 +952,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 **Testes automatizados** (o mesmo que o CI roda a cada push; o banco de testes é recriado do `schema.sql` + `seed.sql`):
 
 ```bash
-pytest                   # tudo: 1204 testes, inclusive fuzzing e rajadas
+pytest                   # tudo: 1255 testes, inclusive fuzzing e rajadas
 pytest -m "not lento"    # pula corridas, rajadas e a medição de tempo do login
 pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 ```
@@ -905,6 +972,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Remoção da tabela `alertas` | `test_migracoes.py`, `test_exclusao_conta.py` |
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
 | Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
+| App Expo: CORS por origem e sessão no aparelho | `test_cors_aplicativo.py`, `test_tipos_do_app.py`, `app/testes` (jest) |
 
 **Mutações.** Para conferir que um teste protege uma defesa: remova a defesa no código (a seção correspondente diz qual trecho), rode o arquivo de teste, confira que ele falha e desfaça a mudança.
 
