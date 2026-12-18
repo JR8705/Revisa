@@ -110,3 +110,23 @@ jobs:
           tar -xzf trivy.tar.gz -C "$RUNNER_TEMP" trivy
       - name: Vulnerabilidades na imagem
         run: '"$RUNNER_TEMP/trivy" image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --scanners vuln --no-progress revisa-api:ci'
+
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Instala as dependências do lock, sem rodar scripts de instalação
+        run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run tipos
+      - run: npm test -- --ci
+      - name: Vulnerabilidades (falha com qualquer uma fora da lista aceita)
+        run: npm run auditoria
