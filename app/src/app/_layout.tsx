@@ -21,6 +21,10 @@ function Navegacao() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Protected guard={dentro}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="veiculos/novo" />
+        <Stack.Screen name="veiculos/[id]" />
+        <Stack.Screen name="oficinas/index" />
+        <Stack.Screen name="oficinas/nova" />
       </Stack.Protected>
       <Stack.Protected guard={!dentro}>
         <Stack.Screen name="login" />

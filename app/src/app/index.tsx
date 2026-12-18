@@ -1,38 +1,39 @@
-import { useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
 import { Text } from 'react-native';
 
-import { Aviso, Botao, Tela } from '../componentes/Formulario';
+import type { VeiculoResposta } from '../api/tipos';
+import { Aviso, Botao, Item, Subtitulo, Tela } from '../componentes/Formulario';
+import { ListaPaginada } from '../componentes/ListaPaginada';
+import { useEnvio } from '../dados/useEnvio';
+import { useLista } from '../dados/useLista';
 import { useSessao } from '../sessao/contexto';
-import { mensagemDeErro } from '../sessao/mensagem';
+import { detalheDoVeiculo, tituloDoVeiculo } from '../veiculos/descrever';
 
 export default function Inicio() {
   const { usuario, sair } = useSessao();
-  const [aviso, setAviso] = useState<string | null>(null);
-  const [ocupado, setOcupado] = useState(false);
-  const enviando = useRef(false);
-
-  async function enviar() {
-    if (enviando.current) {
-      return;
-    }
-    enviando.current = true;
-    setAviso(null);
-    setOcupado(true);
-    try {
-      await sair();
-    } catch (erro) {
-      setAviso(mensagemDeErro(erro));
-      setOcupado(false);
-    } finally {
-      enviando.current = false;
-    }
-  }
+  const roteador = useRouter();
+  const veiculos = useLista<VeiculoResposta>('/veiculos');
+  const saida = useEnvio();
 
   return (
     <Tela titulo={`Olá, ${usuario?.nome ?? ''}`}>
       <Text>{usuario?.email}</Text>
-      <Aviso texto={aviso} />
-      <Botao texto="Sair" aoTocar={enviar} ocupado={ocupado} />
+      <Subtitulo texto="Meus veículos" />
+      <ListaPaginada
+        lista={veiculos}
+        vazia="Nenhum veículo cadastrado."
+        renderizar={(veiculo) => (
+          <Item
+            titulo={tituloDoVeiculo(veiculo)}
+            detalhe={detalheDoVeiculo(veiculo)}
+            aoTocar={() => roteador.push({ pathname: '/veiculos/[id]', params: { id: String(veiculo.id) } })}
+          />
+        )}
+      />
+      <Botao texto="Novo veículo" aoTocar={() => roteador.push('/veiculos/novo')} />
+      <Botao texto="Oficinas" variante="secundario" aoTocar={() => roteador.push('/oficinas')} />
+      <Aviso texto={saida.aviso} />
+      <Botao texto="Sair" variante="secundario" aoTocar={() => saida.enviar(sair)} ocupado={saida.ocupado} />
     </Tela>
   );
 }
