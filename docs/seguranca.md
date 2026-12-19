@@ -54,6 +54,7 @@ O Revisa é uma API (FastAPI + PostgreSQL) para registrar veículos e orçamento
 | Corrigir e apagar orçamento e item pendentes: item filtrado pelo orçamento validado, oficina com dono, só `PENDENTE`, trava da linha | 21 mutações medidas; as 21 derrubam testes (ver "Corrigir e apagar orçamento e item pendentes") |
 | Manutenção sem orçamento: dono no `WHERE`, troca recente pelo veículo validado, chave composta no banco, trava do veículo | 21 mutações medidas (17 no código, 4 no banco); as 21 derrubam testes (ver "Manutenção sem orçamento") |
 | App Expo: CORS por origem (lista fixa, vazia em produção) e sessão no aparelho (fila única, token fora do `localStorage`) | 27 mutações medidas; todas derrubam testes ou o lint (ver "App Expo: CORS por origem") |
+| App Expo: telas de veículos e oficinas (guard em todas as telas com dados, id da URL validado, texto da API como texto) | 25 mutações medidas; as 25 derrubam testes (ver "App Expo: telas de veículos e oficinas") |
 | Paginação: teto por página, deslocamento limitado, corte antes de somar os itens | 16 mutações medidas; as 16 derrubam testes (ver "Paginação das listagens") |
 | Sessão: rotação com detecção de reuso, logout imediato, sessão com dono no `WHERE` | 24 mutações medidas; 22 derrubam testes (ver "Sessão: renovação com rotação e logout") |
 | Exclusão da conta: senha, limite por conta antes do argon2, travas em ordem fixa, dono no `WHERE` de cada `DELETE` | 22 mutações medidas; as 22 derrubam testes (ver "Exclusão da conta") |
@@ -919,6 +920,45 @@ Aplicativos nativos não passam por CORS: para eles a proteção continua sendo 
 
 Vulnerabilidades aceitas no npm, todas moderadas, em ferramentas de build e de teste: GHSA-g3hv-75wg-m249 e GHSA-c859-jr93-m5j4 (`minimatch`, via `@expo/fingerprint`), GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c e GHSA-c6wh-w8c3-cv3g (`glob`, via jest). Todas dependem de padrões de arquivo controlados por quem ataca; aqui os padrões vêm da configuração do repositório. A "correção" do npm rebaixaria o Expo para o SDK 52 ou o `jest-expo` para o 56.
 
+## App Expo: telas de veículos e oficinas
+
+**Cenário.** As telas novas mostram e mandam dados do usuário. Quem atacaria, ou o próprio app com defeito, poderia:
+- abrir uma tela com dados sem sessão, pelo endereço (`/veiculos/5`, `/oficinas/nova`), porque o `expo-router` aceita rota que não foi declarada no guard;
+- montar outro caminho da API pela URL do app (`/veiculos/1%2Forcamentos`, `/veiculos/abc`), já que o id vira parte do caminho;
+- gravar no banco um texto como `<img src=x onerror=...>` (marca, modelo, nome da oficina) para ele rodar na tela de quem lê;
+- duplicar dados com dois toques (dois cadastros, duas páginas na lista) ou misturar na lista uma página antiga que chega depois de recarregar.
+
+**O que foi feito.** Telas de lista paginada, cadastro, edição e exclusão de veículo; lista e cadastro de oficina (`app/src/app/veiculos`, `app/src/app/oficinas`). Nenhuma mudança na API.
+
+**Defesa.**
+- Todas as telas com dados ficam dentro do `Stack.Protected` da sessão. Sem sessão, qualquer endereço abre no login e nenhum pedido sai. O teste lê as telas da pasta `src/app`: uma tela nova entra no teste sozinha.
+- O id da URL passa por `lerId` (só inteiro positivo, até 2147483647) antes de entrar no caminho; fora disso a tela mostra "Veículo não encontrado." sem chamar a API. A posse continua na API (404 para veículo de outra pessoa).
+- Texto da API só em `Text` do React Native, sem `WebView` nem HTML.
+- `useEnvio` ignora o segundo envio enquanto o primeiro não termina; "Voltar" fica bloqueado durante o envio, e o fim do envio só navega se a tela ainda estiver aberta (sem isso, um salvar lento levava o usuário uma tela a mais para trás e parecia cancelado, convidando a cadastrar de novo).
+- A lista ignora um segundo "Carregar mais" em andamento, descarta a página de uma carga anterior a uma recarga (contador de geração) e não repete item que reaparece na página seguinte.
+- Os limites do formulário (tamanhos, anos, quilometragem, padrão do telefone) ficam em `app/src/dados/limites.ts`, e o `test_tipos_do_app.py` compara cada um com a API.
+- A placa (dado pessoal) continua sem sair da API; na edição, em branco, não vai no corpo.
+
+**Garantia.** `app/testes/veiculos.test.tsx`, `hooks.test.tsx` e `formularios.test.ts`, com os testes de tela rodando as rotas de verdade contra uma API falsa em memória (141 testes do jest no total, estáveis com `CI=1` e em ordem embaralhada). Fluxo conferido também no Edge contra a API local. Revisão independente: nenhum achado crítico ou alto; o médio ("Voltar" durante o envio) e os baixos (limites do formulário, carregamento sem saída no detalhe) foram corrigidos, e as três sugestões aceitas. Mutações medidas em 18/12/2026, uma por vez, depois das correções: 25, e as 25 derrubam testes. A mutação "lista só carrega no evento de foco" foi trocada pela realista "lista com `useFocusEffect`": a primeira não muda nada no navegador nem no jest (o evento `focus` dispara depois do login); a segunda deixa a lista em "Carregando..." no navegador e derruba 1 teste.
+
+| Mutação | Efeito |
+|---|---|
+| Tela de cadastro de veículo / de oficinas fora do guard | 1 / 2 caem |
+| Id da URL sem validação / sem teto | 18 / 1 caem |
+| Paginação nunca termina / página seguinte substitui a lista / item repetido entre páginas | 2 / 4 / 1 caem |
+| Placa em branco vai no corpo | 3 caem |
+| Sem a regra do ano do modelo / elétrico com cilindrada | 2 / 1 caem |
+| Oficina manda texto vazio em vez de `null` | 2 caem |
+| Apagar sem confirmação | 3 caem |
+| Lista não recarrega ao voltar / lista com `useFocusEffect` | 5 / 1 caem |
+| Dois "Carregar mais" seguidos / página antiga entra na lista | 1 / 1 caem |
+| Envio duplo do formulário | 1 cai |
+| "Voltar" livre durante o envio / fim do envio navega fora da tela | 1 / 1 caem |
+| Detalhe sem "Tentar de novo" | 1 cai |
+| Telefone sem o padrão da API / ano fora da faixa da API | 1 / 2 caem |
+| Limite do app diferente da API | 1 teste do pytest cai |
+| Tipo de veículo / combustível diferente da API | 1 teste do pytest cai em cada |
+
 ## Limites conhecidos
 
 O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um risco aceito com motivo, não um esquecimento.
@@ -973,6 +1013,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Cabeçalhos de segurança | `test_cabecalhos.py` |
 | Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
 | App Expo: CORS por origem e sessão no aparelho | `test_cors_aplicativo.py`, `test_tipos_do_app.py`, `app/testes` (jest) |
+| App Expo: telas de veículos e oficinas | `app/testes/veiculos.test.tsx`, `app/testes/hooks.test.tsx`, `app/testes/formularios.test.ts`, `test_tipos_do_app.py` |
 
 **Mutações.** Para conferir que um teste protege uma defesa: remova a defesa no código (a seção correspondente diz qual trecho), rode o arquivo de teste, confira que ele falha e desfaça a mudança.
 
