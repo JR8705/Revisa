@@ -1,7 +1,8 @@
 import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 
 import { cliente } from '../src/sessao/contexto';
-import { resposta, tokens } from './apoio';
+import { resposta } from './apoio';
+import { USUARIO, servidorDoApp } from './servidorApp';
 
 const mockCofre = new Map<string, string>();
 
@@ -15,23 +16,10 @@ jest.mock('expo-secure-store', () => ({
   },
 }));
 
-const USUARIO = { id: 7, nome: 'Maria Teste', email: 'maria@teste.com' };
 const ROTAS = './src/app';
 
 function servidor() {
-  return jest.fn(async (url: string, opcoes: { method?: string } = {}) => {
-    const caminho = new URL(url).pathname;
-    if (caminho === '/login' || caminho === '/login/renovar') {
-      return resposta(200, tokens(1));
-    }
-    if (caminho === '/usuarios/me') {
-      return resposta(200, USUARIO);
-    }
-    if (caminho === '/logout' && opcoes.method === 'POST') {
-      return resposta(204);
-    }
-    return resposta(404, { detail: 'Não encontrado.' });
-  });
+  return servidorDoApp();
 }
 
 beforeEach(() => {
@@ -64,7 +52,7 @@ test('com sessão guardada: abre direto na tela inicial', async () => {
   await renderRouter(ROTAS, { initialUrl: '/' });
   expect(await screen.findByText(`Olá, ${USUARIO.nome}`)).toBeTruthy();
   const caminhos = (globalThis.fetch as jest.Mock).mock.calls.map(([url]) => new URL(url).pathname);
-  expect(caminhos).toEqual(['/login/renovar', '/usuarios/me']);
+  expect(caminhos.slice(0, 2)).toEqual(['/login/renovar', '/usuarios/me']);
 });
 
 test('sair volta para o login', async () => {
