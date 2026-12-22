@@ -22,7 +22,13 @@ function Navegacao() {
       <Stack.Protected guard={dentro}>
         <Stack.Screen name="index" />
         <Stack.Screen name="veiculos/novo" />
-        <Stack.Screen name="veiculos/[id]" />
+        <Stack.Screen name="veiculos/[id]/index" />
+        <Stack.Screen name="veiculos/[id]/orcamentos/index" />
+        <Stack.Screen name="veiculos/[id]/orcamentos/novo" />
+        <Stack.Screen name="veiculos/[id]/orcamentos/[orcamento]/index" />
+        <Stack.Screen name="veiculos/[id]/orcamentos/[orcamento]/editar" />
+        <Stack.Screen name="veiculos/[id]/orcamentos/[orcamento]/itens/novo" />
+        <Stack.Screen name="veiculos/[id]/orcamentos/[orcamento]/itens/[item]" />
         <Stack.Screen name="oficinas/index" />
         <Stack.Screen name="oficinas/nova" />
       </Stack.Protected>

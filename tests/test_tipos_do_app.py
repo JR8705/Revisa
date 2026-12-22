@@ -3,9 +3,16 @@ from pathlib import Path
 
 import pytest
 
-from api.enums import TipoCombustivelEnum
+from api.enums import (
+    GrupoItemEnum,
+    SeveridadeAlertaEnum,
+    StatusOrcamentoEnum,
+    TipoAlertaEnum,
+    TipoCombustivelEnum,
+    TipoItemEnum,
+)
 from api.main import app
-from api.schemas import OficinaCriar
+from api.schemas import ItemOrcamentoCriar, OficinaCriar
 
 TIPOS = Path(__file__).resolve().parent.parent / "app" / "src" / "api" / "tipos.ts"
 TIPO_TS = {
@@ -15,7 +22,14 @@ TIPO_TS = {
     "boolean": "boolean",
     "null": "null",
 }
-ENUMS = {"TipoCombustivelEnum": ("TipoCombustivel", TipoCombustivelEnum)}
+ENUMS = {
+    "TipoCombustivelEnum": ("TipoCombustivel", TipoCombustivelEnum),
+    "StatusOrcamentoEnum": ("StatusOrcamento", StatusOrcamentoEnum),
+    "TipoItemEnum": ("TipoItem", TipoItemEnum),
+    "TipoAlertaEnum": ("TipoAlerta", TipoAlertaEnum),
+    "SeveridadeAlertaEnum": ("Severidade", SeveridadeAlertaEnum),
+    "GrupoItemEnum": ("GrupoItem", GrupoItemEnum),
+}
 LIMITES = TIPOS.parent.parent / "dados" / "limites.ts"
 
 
@@ -34,15 +48,23 @@ def tipos_do_app():
 
 def uniao_do_app(nome):
     texto = TIPOS.read_text(encoding="utf-8")
-    corpo = re.search(rf"export type {nome} = ([^;{{]+);", texto).group(1)
-    return {valor.strip().strip("'") for valor in corpo.split("|")}
+    corpo = re.search(rf"export type {nome} =\s*([^;{{]+);", texto).group(1)
+    return {v.strip().strip("'") for v in corpo.split("|") if v.strip()}
 
 
 def tipo_ts(definicao):
     if "$ref" in definicao:
-        return {ENUMS[definicao["$ref"].rsplit("/", 1)[1]][0]}
+        nome = definicao["$ref"].rsplit("/", 1)[1]
+        return {ENUMS[nome][0] if nome in ENUMS else nome}
     if "anyOf" in definicao:
         return set().union(*(tipo_ts(opcao) for opcao in definicao["anyOf"]))
+    if definicao.get("type") == "array":
+        (item,) = tipo_ts(definicao["items"])
+        return {f"{item}[]"}
+    if "enum" in definicao:
+        valores = set(definicao["enum"])
+        assert valores < {membro.value for membro in StatusOrcamentoEnum}
+        return {"StatusOrcamento"}
     return {TIPO_TS[definicao["type"]]}
 
 
@@ -67,6 +89,19 @@ def test_arquivo_tem_os_tipos_esperados():
         "VeiculoResposta",
         "OficinaCriar",
         "OficinaResposta",
+        "CategoriaResposta",
+        "OrcamentoCriar",
+        "OrcamentoAtualizar",
+        "OrcamentoResposta",
+        "OrcamentoResumoResposta",
+        "OrcamentoDetalheResposta",
+        "ItemOrcamentoCriar",
+        "ItemOrcamentoAtualizar",
+        "ItemOrcamentoResposta",
+        "AlertaResposta",
+        "ReferenciaComunidade",
+        "ReferenciaMercado",
+        "ComparacaoItemResposta",
     }
 
 
@@ -118,7 +153,22 @@ def test_limites_do_app_iguais_aos_da_api():
         "cidade": restricoes("OficinaCriar", "cidade")["maxLength"],
         "telefoneMinimo": restricoes("OficinaCriar", "telefone")["minLength"],
         "telefone": restricoes("OficinaCriar", "telefone")["maxLength"],
+        "descricao": restricoes("ItemOrcamentoCriar", "descricao")["maxLength"],
+        "digitosValor": 10,
+        "casasValor": 2,
     }
+
+
+@pytest.mark.parametrize("campo", ["quantidade", "valor_unitario"])
+def test_digitos_dos_valores_iguais_aos_da_api(campo):
+    limites, _ = limites_do_app()
+    metadados = ItemOrcamentoCriar.model_fields[campo].metadata
+    for chave, atributo in (
+        ("digitosValor", "max_digits"),
+        ("casasValor", "decimal_places"),
+    ):
+        assert limites[chave] in {getattr(m, atributo, None) for m in metadados}
+    assert restricoes("OrcamentoCriar", "km")["maximum"] == limites["kmMaximo"]
 
 
 def test_padrao_do_telefone_igual_ao_da_api():
