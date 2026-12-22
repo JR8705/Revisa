@@ -1,17 +1,17 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 
-import type { VeiculoResposta } from '../../api/tipos';
-import { Aviso, Botao, Tela } from '../../componentes/Formulario';
-import { useVoltar } from '../../dados/navegar';
-import { lerId } from '../../dados/pagina';
-import { useEnvio } from '../../dados/useEnvio';
-import { cliente } from '../../sessao/contexto';
-import { mensagemDeErro } from '../../sessao/mensagem';
-import { CamposVeiculo } from '../../veiculos/CamposVeiculo';
-import { formDeVeiculo, lerVeiculo } from '../../veiculos/formulario';
-import type { FormVeiculo } from '../../veiculos/formulario';
+import type { VeiculoResposta } from '../../../api/tipos';
+import { Aviso, Botao, Tela } from '../../../componentes/Formulario';
+import { useVoltar } from '../../../dados/navegar';
+import { lerId } from '../../../dados/pagina';
+import { useEnvio } from '../../../dados/useEnvio';
+import { cliente } from '../../../sessao/contexto';
+import { mensagemDeErro } from '../../../sessao/mensagem';
+import { CamposVeiculo } from '../../../veiculos/CamposVeiculo';
+import { formDeVeiculo, lerVeiculo } from '../../../veiculos/formulario';
+import type { FormVeiculo } from '../../../veiculos/formulario';
 
 export default function Veiculo() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -22,6 +22,7 @@ export default function Veiculo() {
   const [tentativa, setTentativa] = useState(0);
   const [confirmando, setConfirmando] = useState(false);
   const envio = useEnvio();
+  const roteador = useRouter();
 
   useEffect(() => {
     if (idVeiculo === null) {
@@ -101,6 +102,12 @@ export default function Veiculo() {
       <CamposVeiculo form={form} mudar={(parte) => setForm({ ...form, ...parte })} edicao />
       <Aviso texto={envio.aviso} />
       <Botao texto="Salvar" aoTocar={salvar} ocupado={envio.ocupado} />
+      <Botao
+        texto="Orçamentos"
+        variante="secundario"
+        aoTocar={() => roteador.push({ pathname: '/veiculos/[id]/orcamentos', params: { id: String(idVeiculo) } })}
+        desativado={envio.ocupado}
+      />
       {confirmando ? (
         <>
           <Text>Apagar este veículo? Não dá para desfazer.</Text>
