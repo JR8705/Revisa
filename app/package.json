@@ -36,6 +36,10 @@
     "auditoria": "node scripts/auditoria.mjs"
   },
   "private": true,
+  "overrides": {
+    "parse5": "8.1.1",
+    "plist": "5.2.2"
+  },
   "allowScripts": {
     "@parcel/watcher": false
   },
