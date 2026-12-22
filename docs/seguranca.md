@@ -959,6 +959,40 @@ Vulnerabilidades aceitas no npm, todas moderadas, em ferramentas de build e de t
 | Limite do app diferente da API | 1 teste do pytest cai |
 | Tipo de veículo / combustível diferente da API | 1 teste do pytest cai em cada |
 
+## App Expo: orçamentos e alertas
+
+**Cenário.** A decisão de aprovar um orçamento é irreversível e depende do que a tela mostra. Quem atacaria, ou o próprio app com defeito, poderia:
+
+1. fazer o dono aprovar sem ver os alertas (rede falhando na hora de carregá-los);
+2. deixar o conteúdo mudar entre a leitura e o "Confirmar";
+3. ler um valor digitado de outro jeito (`1.500` virar um e cinquenta);
+4. montar outro caminho da API pelos ids da URL do app;
+5. abrir uma tela de orçamento sem sessão.
+
+**O que foi feito.** Telas de orçamento, item, alertas e comparação (`app/src/app/veiculos/[id]/orcamentos`, `app/src/orcamentos`). Nenhuma mudança na API: posse e estado continuam decididos no servidor.
+
+**Defesas.**
+
+- Detalhe, alertas e comparação carregam juntos; sem os três não há botão de decisão.
+- Com a confirmação aberta, os itens não abrem; ao voltar de outra tela, tudo é buscado de novo; recusa da API recarrega a situação real.
+- Valor no formato brasileiro, ambíguo é recusado, enviado como texto (`app/src/dados/valores.ts`).
+- Todo id da URL passa por `lerId`; toda tela nova está dentro do `Stack.Protected`.
+- Texto da API (mensagem de alerta, descrição, oficina) só em `Text`.
+
+**Garantia.** `app/testes/orcamentos.test.tsx` e `orcamentosFormulario.test.ts` (200 testes do jest no total, com `CI=1`), `test_tipos_do_app.py` (contrato com a API). Fluxo conferido com as telas contra a API local, do cadastro à aprovação, sem nenhum erro da API. Revisão independente: nenhum achado crítico ou alto; três baixos corrigidos (confirmação que sobrevivia a uma mudança, orçamento repetido ao sair durante o envio, tela velha depois de falha ao apagar) e um registrado como limitação (aprovação sem versão). Mutações medidas em 22/12/2026, uma por vez, depois das correções: 16, e as 16 derrubam testes. A do recarregamento depois do 409 sobreviveu na primeira medição, porque a API falsa devolvia o mesmo objeto em memória; ela passou a devolver cópias.
+
+| Mutação | Efeito |
+|---|---|
+| `1.500` lido como decimal | testes caem |
+| Decidir sem os alertas | testes caem |
+| Aprovar ou recusar sem confirmação | testes caem |
+| Ações visíveis em orçamento decidido; aprovar sem item | testes caem |
+| Não recarregar depois do 409 ou da falha ao apagar; não recarregar ao voltar | testes caem |
+| Item aberto durante a confirmação; "Nova oficina" liberado durante o envio | testes caem |
+| `id_oficina` enviado sem mudança; id da URL sem `lerId` | testes caem |
+| Formulário aberto em orçamento decidido; data futura aceita | testes caem |
+| Tela nova fora do guard | testes caem |
+
 ## Limites conhecidos
 
 O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um risco aceito com motivo, não um esquecimento.
@@ -973,6 +1007,7 @@ O que **não** está resolvido, de propósito ou por enquanto. Cada linha é um 
 | 🟡 Duas renovações ao mesmo tempo derrubam a sessão | a detecção de reuso não tem tolerância (D3): um app que renove em paralelo desloga o próprio usuário | regra do app: renovar uma vez por vez |
 | 🟡 Sem "sair de todos os aparelhos" | quem perdeu o celular só fecha a sessão dele pelo próprio celular ou esperando os prazos; não há troca de senha que feche as outras sessões | junto com a troca de senha |
 | 🟡 Versão web do app só em desenvolvimento | a lista `CORS_ORIGENS` de produção é vazia; o app no navegador só chama as rotas com token na máquina de desenvolvimento | depois do PR E do app, publicando a origem na lista |
+| 🟡 Aprovação sem versão do orçamento | a tela aberta num aparelho aprova o conteúdo atual, mesmo que outro aparelho o tenha mudado | exige versão na API |
 | 🟡 5 vulnerabilidades moderadas aceitas no npm | ferramentas de build e teste (`glob`, `minimatch`); ver "App Expo: CORS por origem" | rever a cada atualização do Expo |
 | 🟡 Sem `Content-Security-Policy` nem `X-Frame-Options`; `/docs` público | uma política rígida quebraria a documentação interativa; o `/docs` mostra o mapa da API a qualquer pessoa (sem dados) | quando o `/docs` sair de produção ou ganhar política própria |
 | 🟡 Sem limite de itens por orçamento | um orçamento com milhares de itens deixa a rota de alertas cara (negação de serviço por um usuário autenticado) | antes de ter usuários reais |
@@ -1014,6 +1049,7 @@ pytest -m "not fuzz"     # pula o Schemathesis e os testes de byte nulo
 | Catálogo público, login pelo navegador e CORS | `test_categorias.py` |
 | App Expo: CORS por origem e sessão no aparelho | `test_cors_aplicativo.py`, `test_tipos_do_app.py`, `app/testes` (jest) |
 | App Expo: telas de veículos e oficinas | `app/testes/veiculos.test.tsx`, `app/testes/hooks.test.tsx`, `app/testes/formularios.test.ts`, `test_tipos_do_app.py` |
+| App Expo: orçamentos e alertas | `app/testes/orcamentos.test.tsx`, `app/testes/orcamentosFormulario.test.ts`, `test_tipos_do_app.py` |
 
 **Mutações.** Para conferir que um teste protege uma defesa: remova a defesa no código (a seção correspondente diz qual trecho), rode o arquivo de teste, confira que ele falha e desfaça a mudança.
 

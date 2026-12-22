@@ -105,6 +105,10 @@
 - **Fato (18/12/2026):** o CORS do app web usa `CorsPorOrigem` (dois `CORSMiddleware`, escolha pela origem exata). O conftest fixa `CORS_ORIGENS=http://localhost:8081` antes de importar a API; o teste da lista vazia recarrega `api.config` com o `load_dotenv` desligado, porque o `.env` local também tem a variável.
 - **Armadilha (18/12/2026):** `sed -i` do Git Bash converte o arquivo inteiro de CRLF para LF. O `api/main.py` (e o `schema.sql`, o `seed.sql`, o `queries.sql`) estão gravados no Git com CRLF: em LF, o diff mostra o arquivo inteiro. Editar com Python lendo e gravando bytes, respeitando o fim de linha que o arquivo já tem.
 - **Hipótese (18/12/2026, não medida):** o `expo-router` 58.1.0 bloqueia `javascript:` na navegação (changelog); o app não navega para endereço vindo da API, então não depende disso.
+- **Armadilha (22/12/2026):** API falsa de teste precisa devolver **cópias** (`JSON.parse(JSON.stringify(...))`). Devolvendo o mesmo objeto, a tela "se atualiza" sozinha e a falta de recarregamento passa despercebida (`app/testes/orcamentosApi.ts`).
+- **Armadilha (22/12/2026):** o `renderRouter` liga timers falsos; um teste contra a API de verdade precisa de `jest.useRealTimers()` depois dele, senão o `findBy` desiste antes de a rede responder.
+- **Fato (22/12/2026):** as telas de orçamento usam `useCarga` (`app/src/dados/useCarga.ts`), que esvazia os dados e busca de novo ao voltar o foco; formulário que precisa sobreviver a isso guarda o estado acima do carregamento.
+- **Fato (22/12/2026):** o ESLint do Expo recusa `setState` chamado direto dentro de `useEffect` (`react-hooks/set-state-in-effect`).
 
 ## Decisões
 

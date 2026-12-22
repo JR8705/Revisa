@@ -110,7 +110,7 @@ Detalhes de cada passo, decisões da imagem Docker e da publicação: ver [Docum
 - Alertas que faltam: `ITEM_GENERICO`, `CONSUMIVEL_CARO` e comparação com orçamento concorrente.
 - Limite de tentativas em armazenamento externo (hoje fica em memória e só vale com uma instância).
 - Rotas para alterar e apagar oficinas (orçamento e item pendentes já podem ser corrigidos e apagados).
-- App Expo: telas de veículos, oficinas, orçamentos, alertas, manutenções e exclusão da conta; depois, a versão web publicada.
+- App Expo: faltam as telas de manutenções e de exclusão da conta; depois, a versão web publicada.
 
 Lista completa: [Roadmap](#roadmap) e [Limitações conhecidas](#limitações-conhecidas).
 
@@ -322,7 +322,7 @@ Aplicativos nativos não passam por CORS.
 
 ### App (Expo)
 
-O app fica em `app/` (TypeScript, Expo SDK 58, `expo-router`). Já tem cadastro, login e logout; a tela inicial com a lista de veículos (paginada, com "Carregar mais"); cadastrar, editar e apagar veículo (com confirmação); e a lista e o cadastro de oficinas. Orçamentos, manutenções e a conta vêm nos próximos PRs.
+O app fica em `app/` (TypeScript, Expo SDK 58, `expo-router`). Já tem cadastro, login e logout; a tela inicial com a lista de veículos (paginada, com "Carregar mais"); cadastrar, editar e apagar veículo (com confirmação); a lista e o cadastro de oficinas; e os orçamentos do veículo, com itens, alertas, comparação de preços, aprovação e recusa. Manutenções e a conta vêm nos próximos PRs.
 
 ```bash
 # terminal 1: a API local, com CORS_ORIGENS=http://localhost:8081 no .env
@@ -363,6 +363,14 @@ Telas de veículos e oficinas (`app/src/app/veiculos`, `app/src/app/oficinas`):
 - **Formulários** conferem em português, antes de enviar, as mesmas regras da API: obrigatórios, tamanhos, anos de 1886 a 2027 (modelo igual ou 1 maior que fabricação), quilometragem até 6.000.000, elétrico sem cilindrada e o padrão do telefone. Os limites ficam em `app/src/dados/limites.ts`, e o `test_tipos_do_app.py` cai se divergirem da API. A placa nunca volta da API: na edição o campo começa vazio e, em branco, não vai no corpo (mantém a atual).
 - **Salvar lento:** "Voltar" fica bloqueado enquanto envia, e o fim do envio só navega se a tela ainda estiver aberta.
 - **Apagar pede confirmação na própria tela** (o `Alert` com botões não funciona na web); o 409 de veículo com orçamento ou manutenção aparece como aviso.
+
+Telas de orçamentos (`app/src/app/veiculos/[id]/orcamentos`):
+
+- **Decidir só com os alertas à vista:** o orçamento, os alertas, a comparação e as oficinas carregam juntos; se um falhar, a tela mostra o erro e não oferece "Aprovar" nem "Recusar".
+- **Aprovar, recusar e apagar pedem confirmação,** e com a pergunta aberta os itens não abrem, para o conteúdo não mudar entre a leitura e o "Confirmar". Se a API recusar (409 ou 404), a tela recarrega a situação real.
+- **Valores no formato brasileiro:** `1.500` é mil e quinhentos e `1.500,90` tem centavos; o que for ambíguo (`0.500`, `1,234`) é recusado. Os números vão para a API como texto e a formatação não usa `float`.
+- **Tela sempre atual:** ao voltar de um item ou da edição, tudo é buscado de novo, inclusive os alertas.
+- **Orçamento decidido** não mostra botões de mudança, e o endereço direto do formulário mostra que ele não muda mais.
 
 ### Migrações do banco (Alembic)
 
@@ -1230,8 +1238,8 @@ pytest --cov --cov-report=term-missing   # mostra as linhas da api/ sem teste
 | `test_status.py` | a rota `/` devolve só o nome e a versão, sem token, iguais aos do `/openapi.json`; toda rota documenta os seus 401, 404 e 409 |
 | `test_migracoes.py` | o `schema.sql` registra a última migração, e o banco tem as chaves, restrições e índices com os nomes que o `downgrade` apaga (inclusive o `ON DELETE CASCADE` das sessões e a chave composta da manutenção) |
 | `test_cors_aplicativo.py` | o CORS por origem: a origem da lista manda `Authorization`, `PATCH` e `DELETE`, sem credenciais e com `Vary: Origin`; a origem da lista também lê as respostas de erro (401, 404); origens fora da lista (outra porta, `https`, `127.0.0.1`, subdomínio com o mesmo começo, `null`) recebem 400 no pedido de verificação e continuam no CORS público; lista vazia bloqueia todos; a variável recusa `*`, barra no fim, caminho, maiúsculas e outros esquemas; sem a variável, a lista fica vazia |
-| `test_tipos_do_app.py` | os tipos escritos à mão no app (`app/src/api/tipos.ts`: sessão, veículo, oficina, combustível) têm os mesmos campos, opcionais e tipos do `/openapi.json`; os limites do formulário (`app/src/dados/limites.ts`) são os mesmos da API |
-| `app/testes/*.test.ts?(x)` (jest) | as telas, renderizadas com as rotas de verdade (`renderRouter`) e uma API falsa em memória: lista de veículos depois do login, paginação, cadastrar, editar (sem placa em branco), apagar com confirmação e o 409, id inválido na URL sem chamar a API, oficinas, todas as telas com dados levam ao login sem sessão; login e cadastro levam à tela inicial, sair volta ao login, "Carregando..." enquanto restaura, erro ao abrir com "Tentar de novo"; e a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
+| `test_tipos_do_app.py` | os tipos escritos à mão no app (`app/src/api/tipos.ts`: sessão, veículo, oficina, orçamento, item, alerta, comparação, categoria e os enums) têm os mesmos campos, opcionais e tipos do `/openapi.json`; os limites do formulário (`app/src/dados/limites.ts`) são os mesmos da API |
+| `app/testes/*.test.ts?(x)` (jest) | as telas, renderizadas com as rotas de verdade (`renderRouter`) e uma API falsa em memória: lista de veículos depois do login, paginação, cadastrar, editar (sem placa em branco), apagar com confirmação e o 409, id inválido na URL sem chamar a API, oficinas, orçamentos (criar com item, alertas, decidir, editar, apagar, 409), leitura de valores e datas, todas as telas com dados levam ao login sem sessão; login e cadastro levam à tela inicial, sair volta ao login, "Carregando..." enquanto restaura, erro ao abrir com "Tentar de novo"; e a sessão do app: fila única (inclusive 401 tardio e pedido que começa durante a renovação), token novo guardado antes de repetir, vencimento do token de acesso, renovação sem resposta, 429 com `Retry-After` respeitado, 401/422/500 na renovação, logout (com 401, 429, erro do servidor, sem rede e com renovação em andamento), restauração ao abrir o app, cofre do celular e da web, mensagens de erro |
 | `test_categorias.py` | a rota pública `/categorias` (lista branca, ordem, só `GET`) e o CORS (`GET` e `POST` com JSON, sem credenciais, sem o cabeçalho `Authorization`, `Retry-After` exposto, CORS também nas respostas de erro) |
 
 Como os testes foram montados:
@@ -1448,6 +1456,7 @@ Nenhuma das ferramentas achou injeção de SQL, XSS ou rota que devolvesse 500. 
 | Na web, recarregar a página pede a senha | o token de renovação fica só na memória do navegador (decisão do Wellington, 18/12/2026) | aceito |
 | Sair sem rede | o app mantém a sessão e pede para tentar de novo; não há "sair só deste aparelho" | quando o produto pedir |
 | Placa não aparece no app | a API nunca devolve a placa (dado pessoal, lista branca do `VeiculoResposta`); na edição o campo começa vazio e só troca a placa se preenchido; não há como apagar a placa pelo app | aceito; apagar quando o produto pedir |
+| Aprovação sem versão do orçamento | se o orçamento mudar em outro aparelho com a tela já aberta, "Aprovar" decide sobre o conteúdo novo, que o usuário não viu; a API não tem número de versão | quando houver uso em mais de um aparelho (mudança na API) |
 | Oficinas sem editar nem apagar | a API não tem essas rotas | quando a API ganhar as rotas |
 | Mensagens de validação da API em inglês | o formulário já confere as regras da API; se algo escapar, a mensagem do Pydantic aparece como veio | PR E do app |
 | Pedidos do app sem tempo limite | se a rede travar sem cair, a tela fica esperando (o `fetch` não tem `AbortController`); num formulário, o "Voltar" do app fica bloqueado até o pedido terminar (o voltar do navegador ou do celular continua funcionando) | próximos PRs do app |
@@ -1630,7 +1639,8 @@ alembic.ini          configuração do Alembic (sem senha)
 - [x] Deploy (Render + Neon)
 - [x] App Expo: base, cadastro, login, logout e sessão (renovação em fila única), CORS por origem para o app web em desenvolvimento
 - [x] App Expo: veículos (lista paginada, cadastrar, editar, apagar) e oficinas (lista e cadastro)
-- [ ] App Expo: orçamentos e alertas, manutenções, conta
+- [x] App Expo: orçamentos, itens, alertas, comparação de preços, aprovação e recusa
+- [ ] App Expo: manutenções e conta
 - [ ] Versão web do app em produção
 
 ## Autor
