@@ -371,7 +371,19 @@ function rotasDoApp(): string[] {
 }
 
 test('a lista de telas protegidas vem dos arquivos de src/app', () => {
-  expect(rotasDoApp()).toEqual(['/', '/oficinas', '/oficinas/nova', '/veiculos/5', '/veiculos/novo']);
+  expect(rotasDoApp()).toEqual([
+    '/',
+    '/oficinas',
+    '/oficinas/nova',
+    '/veiculos/5',
+    '/veiculos/5/orcamentos',
+    '/veiculos/5/orcamentos/5',
+    '/veiculos/5/orcamentos/5/editar',
+    '/veiculos/5/orcamentos/5/itens/5',
+    '/veiculos/5/orcamentos/5/itens/novo',
+    '/veiculos/5/orcamentos/novo',
+    '/veiculos/novo',
+  ]);
 });
 
 test.each(rotasDoApp())(
