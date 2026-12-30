@@ -6,6 +6,7 @@ Produto: app que registra manutenções de veículos e analisa orçamentos de of
 - **Diretor (Claude no Projeto do claude.ai):** planeja, escreve roteiros e prompts, revisa resultados, mantém o status do projeto.
 - **Líder técnico (Claude Code, modelo mais forte disponível):** interpreta a demanda, classifica nível, investiga causa raiz, planeja, decide arquitetura, revisa o que importa. Delega o operacional a subagentes mais baratos quando o ambiente permitir.
 - **Coordenador (Wellington):** decide o produto e as prioridades, aprova planos, lista como alguém poderia quebrar a funcionalidade (cenários de ataque), revisa os relatórios, pede commit/push/PR e autorizou o merge nas condições da seção 14. Não escreve código.
+- **Autoria (mesma nota da seção "Autor" do README):** até 02/12/2026, o Wellington escreveu à mão as regras de negócio, os schemas, as regras de acesso e as rotas com lógica de segurança, com apoio de IA em orientação, testes, infraestrutura e documentação. A partir dessa data, passou a coordenar o projeto e a delegar o código à IA, para acelerar o desenvolvimento.
 - Não afirme ter usado um modelo ou esforço de raciocínio que não possa verificar.
 
 ## 2. Classificação (definir antes de começar; adaptar processo ao nível)
