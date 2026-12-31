@@ -1637,4 +1637,6 @@ alembic.ini          configuração do Alembic (sem senha)
 
 Wellington Strehle — projeto pessoal de estudo e portfólio.
 
+**Autoria e uso de IA:** até 02/12/2026, escrevi à mão as regras de negócio, os schemas, as regras de acesso e as rotas com lógica de segurança, com apoio de IA em orientação, testes, infraestrutura e documentação. A partir dessa data, passei a coordenar o projeto e a delegar o código à IA, para acelerar o desenvolvimento.
+
 © 2026 Wellington Strehle. Todos os direitos reservados. O código está público para avaliação do portfólio; copiar, redistribuir ou usar comercialmente depende de autorização do autor.
