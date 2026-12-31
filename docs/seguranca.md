@@ -918,7 +918,7 @@ Aplicativos nativos não passam por CORS: para eles a proteção continua sendo 
 | App: todo 401 renova, sem conferir o token usado | sobreviveu na primeira medição (custava uma renovação a mais, válida); com o teste novo, 1 cai |
 | App: 401 tardio não espera a segunda renovação em andamento | sobreviveu na segunda medição; o teste novo mostra o efeito (o pedido repete com o token vencido e a sessão é perdida); 1 cai |
 
-Vulnerabilidades aceitas no npm, todas moderadas, em ferramentas de build e de teste: GHSA-g3hv-75wg-m249 e GHSA-c859-jr93-m5j4 (`minimatch`, via `@expo/fingerprint`), GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c e GHSA-c6wh-w8c3-cv3g (`glob`, via jest). Todas dependem de padrões de arquivo controlados por quem ataca; aqui os padrões vêm da configuração do repositório. A "correção" do npm rebaixaria o Expo para o SDK 52 ou o `jest-expo` para o 56.
+Vulnerabilidades aceitas no npm, todas moderadas, em ferramentas de build e de teste: GHSA-g3hv-75wg-m249 e GHSA-c859-jr93-m5j4 (`minimatch`, via `@expo/fingerprint`), GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g e GHSA-ph72-6qx5-m2gq (`glob`, via jest). As cinco primeiras dependem de padrões de arquivo controlados por quem ataca; aqui os padrões vêm da configuração do repositório. A última (aceita em 30/12/2026) só vale com a opção `includeChildMatches: false`, que nenhum outro pacote instalado usa. A "correção" do npm rebaixaria o Expo para o SDK 52 ou o `jest-expo` para o 56.
 
 ## App Expo: telas de veículos e oficinas
 
