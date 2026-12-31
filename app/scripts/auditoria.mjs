@@ -5,7 +5,7 @@ const ACEITOS = new Set([
   'GHSA-c859-jr93-m5j4',
   'GHSA-3g3m-2fjr-6pw4',
   'GHSA-qxr8-q827-836c',
-  'GHSA-c6wh-w8c3-cv3g',
+  'GHSA-ph72-6qx5-m2gq',
 ]);
 
 if (!process.env.npm_execpath) {
